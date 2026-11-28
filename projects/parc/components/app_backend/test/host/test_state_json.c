@@ -61,6 +61,12 @@ int main(int argc, char **argv)
     assert(state_json_parse(idle, strlen(idle), &s) == ESP_OK);
     assert(s.stage == APP_BACKEND_STAGE_SCAN_LABEL && s.order_id[0] == '\0' && s.line_count == 0);
     assert(s.has_last_result && s.last_overridden && strcmp(s.last_order_id, "ORD-1001") == 0);
+    assert(s.capture == APP_BACKEND_CAPTURE_NONE);
+
+    /* Voice photo request. */
+    const char *cap = "{\"version\":10,\"stage\":\"final_scan\",\"capture\":{\"seq\":42,\"kind\":\"label\"}}";
+    assert(state_json_parse(cap, strlen(cap), &s) == ESP_OK);
+    assert(s.capture == APP_BACKEND_CAPTURE_LABEL && s.capture_seq == 42);
 
     char many[2048] = "{\"version\":1,\"stage\":\"later\",\"lines\":[";
     for (int i = 0; i < 10; ++i) {

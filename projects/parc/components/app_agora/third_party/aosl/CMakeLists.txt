@@ -34,4 +34,7 @@ set_property(SOURCE "${AOSL_DIR}/platform/src/esp32-s3/aosl_hal_thread.c"
     APPEND PROPERTY COMPILE_OPTIONS
     "-include" "${COMPONENT_PATH}/s31_port/aosl_task_stack_redirect.h")
 target_compile_options(${COMPONENT_LIB} PRIVATE ${AOSL_ADD_OPTIONS})
+# kernel/thread.c truncates thread names on purpose. MyBot builds with -Os, where
+# GCC does not warn; ParcESP builds with -O2, where it does under -Werror.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${AOSL_ADD_DEFINITIONS})

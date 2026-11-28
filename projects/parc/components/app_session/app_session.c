@@ -67,6 +67,7 @@ struct app_session {
     app_agora_join_params_t join;    /* ~650 B, heap-owned. */
     int64_t next_poll_us;
     int64_t next_voice_us;
+    uint32_t capture_served;         /* Last voice photo request taken (state.capture_seq). */
 };
 
 static int64_t now_us(void)
@@ -209,6 +210,20 @@ static void send_photo(struct app_session *s, app_ui_request_t request)
     after_request(s, request, err);
 }
 
+/* The voice agent asked for a photo ("next" / "take the photo"): take it exactly like the
+ * matching screen tap. Each request (capture_seq) is served once. */
+static void serve_voice_capture(struct app_session *s)
+{
+    if (!s->have_state || s->state.capture == APP_BACKEND_CAPTURE_NONE ||
+            s->state.capture_seq == s->capture_served) {
+        return;
+    }
+    s->capture_served = s->state.capture_seq;
+    ESP_LOGI(TAG, "voice photo request %u", (unsigned)s->capture_served);
+    send_photo(s, s->state.capture == APP_BACKEND_CAPTURE_PARCEL ? APP_UI_REQ_INSPECT
+                                                                  : APP_UI_REQ_CAPTURE_LABEL);
+}
+
 static void handle_request(struct app_session *s, app_ui_request_t request)
 {
     app_backend_action_t action;
@@ -340,6 +355,7 @@ static void session_task(void *arg)
         if (now_us() >= s->next_poll_us) {
             poll_state(s);
         }
+        serve_voice_capture(s);
         if (s->voice_wanted && !s->voice_joined && now_us() >= s->next_voice_us) {
             try_join_voice(s);
         }

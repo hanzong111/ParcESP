@@ -82,6 +82,9 @@ A thin client for the HTTP API below; one owner task; every call blocks.
 | `app_backend_post_override(h, pin, &state)` | `POST .../override` | 5 s |
 | `app_backend_get_voice(h, &join)` | `GET .../voice` | 20 s |
 
+`app_backend_state_t.capture` / `capture_seq` mirror the state's `capture` field;
+`app_session` serves each `capture_seq` once.
+
 Errors: `ESP_ERR_INVALID_STATE` = 409 (wrong stage / busy), `ESP_ERR_INVALID_SIZE` = photo
 rejected, `ESP_ERR_TIMEOUT`/`ESP_FAIL` = network, `ESP_ERR_INVALID_RESPONSE` = bad JSON.
 Business problems are `ESP_OK` with `state.has_alert`.
@@ -119,7 +122,8 @@ JSON responses, UTF-8. `{station_id}` matches `[A-Za-z0-9_-]{1,32}`; the demo us
   "packing": {"index": 0, "total": 2, "done": false},
   "inspection": null,
   "alert": null,
-  "last_result": null
+  "last_result": null,
+  "capture": null
 }
 ```
 
@@ -131,6 +135,7 @@ JSON responses, UTF-8. `{station_id}` matches `[A-Za-z0-9_-]{1,32}`; the demo us
 | `inspection` | After stage 3: `{verdict: pass|fail, confidence, attempt, overridden, lines: [{sku, expected, seen}], unexpected: [text], notes}` |
 | `alert` | `null` or `{code, message}` to show prominently. Codes: `unreadable_label`, `unknown_order`, `cancelled`, `duplicate`, `mismatch`, `inspection_failed`, `wrong_pin`, `vision_error` |
 | `last_result` | Shown on the idle screen after a parcel: `{order_id, status: "completed", overridden, at}` |
+| `capture` | `null` or `{seq, kind: "label" \| "parcel"}`: the voice agent asked for a photo ("next" / "take the photo"). The device takes it like the matching tap (label → `POST /label`, parcel → `POST /inspect`), **once per `seq`**. Cleared when the photo arrives; expires after 30 s |
 | `image_url` | Device-sized JPEG of the product (`?size=32..480`, default 160, square), or `null` |
 
 ### Actions
@@ -173,8 +178,12 @@ Photos and product images: `GET /photos/{id}`, `GET /api/v1/products/{sku}/image
 
 ### Voice agent tools (called by Agora, not the device)
 
-`POST /agent-tools/{station_id}/next_item`, `/repeat_item`, `/order_status` →
-`{"result": "<sentence>"}`. Reached through `PUBLIC_BASE_URL` (cloudflared/ngrok).
+`POST /agent-tools/{station_id}/next_step`, `/repeat_step`, `/station_status`, `/take_photo`
+→ `{"result": "<sentence>"}` (the agent speaks it). Reached through `PUBLIC_BASE_URL`
+(cloudflared/ngrok). `next_step` moves the flow in any stage: next item while packing,
+otherwise it sets `capture` for the photo the step needs. After every state change the
+backend also updates the agent's system message with the current step, progress and
+last result, and pushes short announcements through Agora `/speak`.
 
 ### Demo / admin
 
@@ -184,6 +193,7 @@ Photos and product images: `GET /photos/{id}`, `GET /api/v1/products/{sku}/image
 | `GET /api/v1/orders/{order_id}/label.png` | Printable QR label for a demo order |
 | `PUT /api/v1/admin/products/{sku}/image` | Upload a product reference photo (multipart `photo`) |
 | `POST /api/v1/admin/seed` | Reset orders and history to `backend/seed/demo.json` |
+| `GET /voice-test?station=sim1` | Browser stand-in for the device's audio: joins the station's Agora channel as the device (simulator demos) |
 | `GET /health` | `{"status": "ok", "vision": "mock"|"openai", "voice": "mock"|"agora"}` |
 
 Not needed for the hackathon: device auth, HTTPS on the local network.

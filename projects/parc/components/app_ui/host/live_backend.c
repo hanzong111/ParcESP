@@ -68,6 +68,7 @@ static struct {
     uint32_t shown_version;
     bool shown_any;          /* version 0 is a real state: compare only after a push */
     bool have_state;
+    uint32_t capture_served; /* last voice photo request taken (state.capture_seq) */
 } live = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 
 /* ---------------- HTTP ---------------- */
@@ -304,6 +305,25 @@ static void inspect(void)
 
 /* ---------------- worker ---------------- */
 
+/* The voice agent asked for a photo: take it like the matching screen tap, once per seq.
+ * Label photos use the SIM sheet's default (a valid label). */
+static void serve_voice_capture(void)
+{
+    if (!live.have_state || live.state.capture == APP_BACKEND_CAPTURE_NONE ||
+            live.state.capture_seq == live.capture_served) {
+        return;
+    }
+    live.capture_served = live.state.capture_seq;
+    fprintf(stderr, "live: voice asked for a %s photo\n",
+            live.state.capture == APP_BACKEND_CAPTURE_PARCEL ? "box" : "label");
+    if (live.state.capture == APP_BACKEND_CAPTURE_PARCEL) {
+        inspect();
+    } else {
+        const app_ui_sim_choices_t defaults = {0};
+        capture_label(&defaults);
+    }
+}
+
 static void run(const job_t *job)
 {
     if (job->kind == JOB_VOICE) {
@@ -318,8 +338,12 @@ static void run(const job_t *job)
         long status = http("GET", path, NULL, NULL, 20, &reply);
         free(reply.data);
         app_ui_set_status(live.ui, status == 200 ? APP_UI_STATUS_LISTENING : APP_UI_STATUS_ERROR);
-        app_ui_set_message(live.ui, status == 200 ? "Voice agent ready (no audio in the simulator)"
+        app_ui_set_message(live.ui, status == 200 ? "Voice agent ready: audio in the voice page"
                                                   : "Voice unavailable");
+        if (status == 200) {
+            fprintf(stderr, "live: hear the agent at %s/voice-test?station=%s\n",
+                    live.base_url, live.station);
+        }
         return;
     }
     char path[96];
@@ -386,6 +410,7 @@ static void *worker(void *arg)
             memset(job.pin, 0, sizeof(job.pin));
         }
         poll_state();
+        serve_voice_capture();
     }
 }
 

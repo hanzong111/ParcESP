@@ -25,6 +25,7 @@ from .voice import VoiceAgent
 
 MAX_PHOTO_BYTES = 2 * 1024 * 1024
 MAX_INSPECTION_PHOTOS = 3
+CAPTURE_TTL_S = 30          # a voice photo request the device has not served by then expires
 
 
 class Stage(str, Enum):
@@ -32,6 +33,14 @@ class Stage(str, Enum):
     PACKING = "packing"            # stage 2
     INSPECTION = "inspection"      # stage 3 (after a failed attempt)
     FINAL_SCAN = "final_scan"      # stage 4; stage 5 happens on success
+
+
+STEP_NAMES = {
+    Stage.SCAN_LABEL: "step 1 of 5, scan the shipping label",
+    Stage.PACKING: "step 2 of 5, guided packing",
+    Stage.INSPECTION: "step 3 of 5, photo check of the open box (a check failed)",
+    Stage.FINAL_SCAN: "step 4 of 5, seal the box and scan the label again",
+}
 
 
 class WorkflowError(Exception):
@@ -55,12 +64,6 @@ def item_sentence(order: Order, index: int) -> str:
     variant = f", {line.product.variant}" if line.product.variant else ""
     return (f"Item {index + 1} of {len(order.lines)}: pack {line.qty} "
             f"{line.product.name}{variant}.")
-
-
-def order_summary(order: Order) -> str:
-    items = "\n".join(f"{i + 1}. {l.qty} x {l.product.name} ({l.product.variant}) [sku {l.sku}]"
-                      for i, l in enumerate(order.lines))
-    return f"Current order {order.id} has {len(order.lines)} items:\n{items}"
 
 
 def inspection_sentence(result: InspectionResult, order: Order) -> str:
@@ -97,8 +100,13 @@ class Station:
         self.overridden = False
         self.alert: Alert | None = None
         self.last_result: dict | None = None
+        # Voice photo request for the device: "label" | "parcel" | None (see request_capture).
+        self.capture_kind: str | None = None
+        self.capture_seq = int(time.time())
+        self.capture_at = 0.0
         self.packer = db.station_packer(station_id) or settings.default_packer
         self._restore()
+        self._voice.update_context(self.id, self._voice_context())
 
     def _restore(self) -> None:
         """Pick up this station's in-progress parcel after a backend restart. Older
@@ -137,6 +145,63 @@ class Station:
         if alert is not None:  # stage 5 also records exceptions
             order_id = alert.order_id or (self.order.id if self.order else None)
             self._db.add_alert(self.id, self.session_id, order_id, alert.code, alert.message)
+        self._voice.update_context(self.id, self._voice_context())
+
+    def _say(self, text: str, speak: bool = True) -> str:
+        if speak:
+            self._voice.say(self.id, text)
+        return text
+
+    def _guidance(self) -> str:
+        """What the packer should do now, as one spoken instruction (lock held)."""
+        if self.busy:
+            return "Checking the box photo now. One moment."
+        if self.stage == Stage.SCAN_LABEL:
+            return "Hold the shipping label in front of the camera and say next, or tap Scan."
+        if self.stage == Stage.PACKING:
+            if self.item_index >= len(self.order.lines):
+                return ("All items packed. Open the box so every item is visible, then say "
+                        "next to take the check photo, or tap Inspect.")
+            return item_sentence(self.order, self.item_index) + " Say next when it is in the box."
+        if self.stage == Stage.INSPECTION:
+            fix = (inspection_sentence(self.inspection, self.order)
+                   if self.inspection and self.inspection.verdict == "fail" else "")
+            return (fix + " Say next to take a new photo. A supervisor can also override "
+                    "on the screen.").strip()
+        return "Seal the box, hold its shipping label to the camera and say next to scan it."
+
+    def _voice_context(self) -> str:
+        """Station state for the agent's system message (lock held)."""
+        parts = [f"Packer: {self.packer}.", f"Current step: {STEP_NAMES[self.stage]}."]
+        if self.order:
+            parts.append(f"Order {self.order.id}, {len(self.order.lines)} lines:")
+            for i, line in enumerate(self.order.lines):
+                mark = ("packed" if i < self.item_index
+                        else "CURRENT" if i == self.item_index and self.stage == Stage.PACKING
+                        else "to pack" if self.stage == Stage.PACKING else "packed")
+                variant = f", {line.product.variant}" if line.product.variant else ""
+                parts.append(f"- {line.qty} x {line.product.name}{variant} [{mark}]")
+        else:
+            parts.append("No order is loaded.")
+        if self.inspection:
+            verdict = "passed" if self.inspection.verdict == "pass" else "failed"
+            parts.append(f"Last photo check (attempt {self.attempt}): {verdict}"
+                         + (", overridden by a supervisor" if self.overridden else "") + ".")
+            if self.inspection.notes:
+                parts.append(f"Check notes: {self.inspection.notes}")
+        if self.alert:
+            parts.append(f"Problem shown on screen: {self.alert.message}")
+        if self.last_result:
+            parts.append(f"Last parcel recorded: {self.last_result['order_id']}.")
+        parts.append(f"Next instruction for the packer: {self._guidance()}")
+        return "\n".join(parts)
+
+    def _request_capture(self, kind: str) -> None:
+        self.capture_kind, self.capture_at = kind, time.time()
+        self.capture_seq += 1
+
+    def _clear_capture(self) -> None:
+        self.capture_kind = None
 
     def _require(self, *stages: Stage) -> None:
         if self.busy:
@@ -183,6 +248,7 @@ class Station:
     def scan_label(self, image: bytes) -> None:
         with self._lock:
             self._require(Stage.SCAN_LABEL, Stage.FINAL_SCAN)
+            self._clear_capture()
             if self.stage == Stage.SCAN_LABEL:
                 self._identify(image)
             else:
@@ -206,8 +272,8 @@ class Station:
         self.item_index = 0
         self.last_result = None
         self._changed()
-        self._voice.load_order(self.id, order_summary(order))
-        self._voice.say(self.id, f"Order {order.id}. " + item_sentence(order, 0))
+        self._say(f"Order {order.id}, {len(order.lines)} items. " + item_sentence(order, 0)
+                  + " Say next when it is in the box.")
 
     def _final_check(self, image: bytes) -> None:
         self._save_photo(image, "final_label")
@@ -231,10 +297,11 @@ class Station:
                             "overridden": self.overridden, "at": time.time()}
         self._reset()
         self._changed()
-        self._voice.say(self.id, "Parcel verified and recorded. Scan the next label.")
+        self._say(f"Parcel {self.last_result['order_id']} verified and recorded. Well done. "
+                  "Hold the next shipping label to the camera and say next.")
 
     # ---------- stage 2: guided packing ----------
-    def next_item(self) -> str:
+    def next_item(self, speak: bool = True) -> str:
         with self._lock:
             self._require(Stage.PACKING)
             if self.item_index < len(self.order.lines):
@@ -243,31 +310,52 @@ class Station:
             # Every accepted action is a new state version, even when nothing moved:
             # screens clear their "working" state only when the version changes.
             self._changed()
-            sentence = self._current_sentence()
-            self._voice.say(self.id, sentence)
-            return sentence
+            return self._say(self._guidance(), speak)
 
-    def repeat_item(self) -> str:
+    def repeat_item(self, speak: bool = True) -> str:
         with self._lock:
             self._require(Stage.PACKING)
             self._changed()   # acknowledge the tap (see next_item)
-            sentence = self._current_sentence()
-            self._voice.say(self.id, sentence)
-            return sentence
+            return self._say(self._guidance(), speak)
 
-    def _current_sentence(self) -> str:
-        if self.item_index >= len(self.order.lines):
-            return "All items packed. Tap inspect and take a photo of the open box."
-        return item_sentence(self.order, self.item_index)
+    # ---------- voice tools (the agent speaks the returned sentence) ----------
+    def _photo_step(self) -> str:
+        """Ask the device for the photo the current step needs (lock held)."""
+        if self.stage in (Stage.SCAN_LABEL, Stage.FINAL_SCAN):
+            self._request_capture("label")
+            self._changed()
+            return "Taking the label photo now. Hold the label steady in front of the camera."
+        self._request_capture("parcel")
+        self._changed()
+        return "Taking the photo of the open box now. Keep every item visible."
+
+    def next_step(self) -> str:
+        """Voice "next": move the flow one step, whatever the stage."""
+        with self._lock:
+            if self.busy:
+                return "Still checking the photo. One moment."
+            if self.stage == Stage.PACKING and self.item_index < len(self.order.lines):
+                self.item_index += 1
+                self._db.set_session_item(self.session_id, self.item_index)
+                self._changed()
+                return self._guidance()
+            return self._photo_step()
+
+    def take_photo(self) -> str:
+        with self._lock:
+            if self.busy:
+                return "Still checking the photo. One moment."
+            if self.stage == Stage.PACKING and self.item_index < len(self.order.lines):
+                return "Let's finish packing first. " + self._guidance()
+            return self._photo_step()
+
+    def repeat_step(self) -> str:
+        with self._lock:
+            return self._guidance()
 
     def status_sentence(self) -> str:
         with self._lock:
-            if self.order is None:
-                return "No order yet. Scan a shipping label."
-            done = self.item_index
-            left = len(self.order.lines) - done
-            return f"Order {self.order.id}: {done} items done, {left} left. " + (
-                self._current_sentence() if self.stage == Stage.PACKING else "")
+            return self._voice_context()
 
     # ---------- stage 3: inspection ----------
     def inspect(self, photos: list[bytes]) -> None:
@@ -277,10 +365,12 @@ class Station:
                 raise WorkflowError(400, "photo_count", "Send 1 to 3 photos")
             for photo in photos:
                 self._save_photo(photo, "inspection")
+            self._clear_capture()
             self.attempt += 1
             self.stage = Stage.INSPECTION
             self.busy = True
             self._changed()
+            self._say("Checking the box now.")
             order, attempt, session_id = self.order, self.attempt, self.session_id
         try:  # slow network call without holding the lock; GET /state keeps working
             result = self._vision.inspect(photos, order)
@@ -291,6 +381,7 @@ class Station:
             self.busy = False
             if error is not None:
                 self._changed(Alert("vision_error", "Inspection service failed. Try again."))
+                self._say("The photo check did not work. Say next to try again.")
                 return
             self.inspection = result
             self.overridden = False
@@ -300,12 +391,13 @@ class Station:
                 self.stage = Stage.FINAL_SCAN
                 self._db.set_session_stage(session_id, Stage.FINAL_SCAN.value)
                 self._changed()
-                self._voice.say(self.id, "Inspection passed. Seal the box and scan the label.")
+                self._say("Everything looks good. Seal the box, then hold its shipping label "
+                          "to the camera and say next.")
             else:
                 self._db.set_session_stage(session_id, Stage.INSPECTION.value)
                 sentence = inspection_sentence(result, order)
                 self._changed(Alert("inspection_failed", sentence))
-                self._voice.say(self.id, sentence)
+                self._say(sentence + " Say next to take a new photo.")
 
     def override(self, pin: str) -> None:
         with self._lock:
@@ -314,13 +406,15 @@ class Station:
                 raise WorkflowError(409, "nothing_to_override", "No failed inspection to override")
             if pin != self._settings.supervisor_pin:
                 self._changed(Alert("wrong_pin", "Wrong supervisor PIN."))
+                self._say("That PIN is not right.")
                 return
             self._db.mark_overridden(self.inspection_id)
             self.overridden = True
             self.stage = Stage.FINAL_SCAN
             self._db.set_session_stage(self.session_id, Stage.FINAL_SCAN.value)
             self._changed()
-            self._voice.say(self.id, "Supervisor override. Seal the box and scan the label.")
+            self._say("Supervisor override accepted. Seal the box, then hold its label to the "
+                      "camera and say next.")
 
     # ---------- packer ----------
     def set_packer(self, name: str) -> None:
@@ -336,10 +430,14 @@ class Station:
         with self._lock:
             if self.busy:
                 raise WorkflowError(409, "busy", "Still working on the previous request")
-            if self.session_id is not None:
+            had_parcel = self.session_id is not None
+            if had_parcel:
                 self._db.end_session(self.session_id, "aborted", "aborted at station")
             self._reset()
+            self._clear_capture()
             self._changed()
+            if had_parcel:
+                self._say("Parcel cancelled. Hold a new shipping label to the camera when ready.")
 
     # ---------- state for the device ----------
     def state(self) -> dict:
@@ -371,6 +469,9 @@ class Station:
                 "alert": ({"code": self.alert.code, "message": self.alert.message}
                           if self.alert else None),
                 "last_result": self.last_result,
+                "capture": ({"seq": self.capture_seq, "kind": self.capture_kind}
+                            if self.capture_kind and time.time() - self.capture_at < CAPTURE_TTL_S
+                            else None),
             }
 
 

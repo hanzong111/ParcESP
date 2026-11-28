@@ -152,23 +152,33 @@ def create_app(settings: Settings | None = None, vision: VisionClient | None = N
         return Response(product_image_jpeg(path, size), media_type="image/jpeg")
 
     # ---------------- agent tools (called by Agora via PUBLIC_BASE_URL) ----------------
-    @app.post("/agent-tools/{station_id}/next_item")
+    # The agent speaks the returned sentence itself, so these never push speech.
+    def tool(station_id: str, action) -> dict:
+        try:
+            return {"result": action(stations.get(station_id))}
+        except WorkflowError as exc:
+            return {"result": exc.message}
+
+    @app.post("/agent-tools/{station_id}/next_step")
     def tool_next(station_id: StationId) -> dict:
-        try:
-            return {"result": stations.get(station_id).next_item()}
-        except WorkflowError as exc:
-            return {"result": exc.message}
+        return tool(station_id, lambda s: s.next_step())
 
-    @app.post("/agent-tools/{station_id}/repeat_item")
+    @app.post("/agent-tools/{station_id}/repeat_step")
     def tool_repeat(station_id: StationId) -> dict:
-        try:
-            return {"result": stations.get(station_id).repeat_item()}
-        except WorkflowError as exc:
-            return {"result": exc.message}
+        return tool(station_id, lambda s: s.repeat_step())
 
-    @app.post("/agent-tools/{station_id}/order_status")
+    @app.post("/agent-tools/{station_id}/station_status")
     def tool_status(station_id: StationId) -> dict:
-        return {"result": stations.get(station_id).status_sentence()}
+        return tool(station_id, lambda s: s.status_sentence())
+
+    @app.post("/agent-tools/{station_id}/take_photo")
+    def tool_photo(station_id: StationId) -> dict:
+        return tool(station_id, lambda s: s.take_photo())
+
+    @app.get("/voice-test", response_class=HTMLResponse)
+    def voice_test() -> str:
+        """Browser stand-in for the device's audio (simulator demos): ?station=sim1."""
+        return (FilePath(__file__).parent / "voice_test.html").read_text()
 
     # ---------------- admin / demo helpers ----------------
     @app.post("/api/v1/admin/seed")

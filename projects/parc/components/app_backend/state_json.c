@@ -144,6 +144,17 @@ esp_err_t state_json_parse(const char *json, size_t len, app_backend_state_t *ou
         s->last_overridden = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(last, "overridden"));
     }
 
+    const cJSON *capture = cJSON_GetObjectItemCaseSensitive(root, "capture");
+    if (cJSON_IsObject(capture)) {
+        const cJSON *kind = cJSON_GetObjectItemCaseSensitive(capture, "kind");
+        if (cJSON_IsString(kind) && strcmp(kind->valuestring, "label") == 0) {
+            s->capture = APP_BACKEND_CAPTURE_LABEL;
+        } else if (cJSON_IsString(kind) && strcmp(kind->valuestring, "parcel") == 0) {
+            s->capture = APP_BACKEND_CAPTURE_PARCEL;
+        }
+        s->capture_seq = (uint32_t)num(cJSON_GetObjectItemCaseSensitive(capture, "seq"), 0);
+    }
+
     cJSON_Delete(root);
     *out = *s;
     free(s);

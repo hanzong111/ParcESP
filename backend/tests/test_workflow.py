@@ -135,16 +135,45 @@ def test_stage4_mismatch_blocks(env):
 
 
 def test_wrong_stage_and_voice_tools(env):
-    client, _ = env()
+    client, voice = env()
     response = client.post(f"{S}/next")
     assert response.status_code == 409 and response.json()["code"] == "wrong_stage"
-    assert "Scan a shipping label" in client.post("/agent-tools/st1/order_status").json()["result"]
+    assert "No order is loaded" in client.post("/agent-tools/st1/station_status").json()["result"]
 
     scan(client, label("ORD-1001"))
-    result = client.post("/agent-tools/st1/next_item").json()["result"]
+    voice.flush()
+    before = len(spoken(voice))
+    result = client.post("/agent-tools/st1/next_step").json()["result"]
     assert result.startswith("Item 2 of 2")
-    # the voice tool moved the same state the screen shows
+    # the voice tool moved the same state the screen shows ...
     assert client.get(f"{S}/state").json()["packing"]["index"] == 1
+    # ... and the agent speaks the result itself: no duplicate push
+    assert len(spoken(voice)) == before
+    assert "Item 2 of 2" in client.post("/agent-tools/st1/repeat_step").json()["result"]
+    assert "finish packing" in client.post("/agent-tools/st1/take_photo").json()["result"]
+    # the agent always knows the current step
+    assert "CURRENT" in voice.inner.context["st1"] and "step 2 of 5" in voice.inner.context["st1"]
+
+
+def test_voice_next_requests_photos(env):
+    client, voice = env()
+    assert client.get(f"{S}/state").json()["capture"] is None
+    assert "label photo" in client.post("/agent-tools/st1/next_step").json()["result"]
+    capture = client.get(f"{S}/state").json()["capture"]
+    assert capture["kind"] == "label"
+    scan(client, label("ORD-1001"))                      # the device serves the request
+    assert client.get(f"{S}/state").json()["capture"] is None
+
+    client.post("/agent-tools/st1/next_step")
+    client.post("/agent-tools/st1/next_step")           # all packed
+    assert "open box" in client.post("/agent-tools/st1/next_step").json()["result"]
+    second = client.get(f"{S}/state").json()["capture"]
+    assert second["kind"] == "parcel" and second["seq"] > capture["seq"]
+    state = inspect(client).json()
+    assert state["stage"] == "final_scan" and state["capture"] is None
+    assert "Checking the box now." in spoken(voice)
+    assert client.post("/agent-tools/st1/next_step").json()["result"].startswith("Taking the label")
+    assert client.get(f"{S}/state").json()["capture"]["kind"] == "label"
 
 
 def test_abort_and_voice_join_params(env):

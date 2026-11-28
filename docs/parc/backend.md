@@ -15,7 +15,7 @@ It runs the five packing stages for every station and is the single source of tr
 | --- | --- |
 | `app/workflow.py` | The per-station state machine (stages 1–5). Screen taps, web buttons and voice tool calls all call the same methods |
 | `app/vision.py` | Label QR/barcode decoding (zxing-cpp), GPT-luna fallback for unreadable labels, GPT-luna box inspection. The pass/fail rule is ours, not the model's: counts must match, nothing unexpected, confidence ≥ threshold |
-| `app/voice.py` | Agora Conversational AI agent per station (managed LLM/ASR/TTS): load order, speak, tools. Runs on a background queue; failures never block packing |
+| `app/voice.py` | Agora Conversational AI agent per station (managed LLM/ASR/TTS): keeps the agent's context on the current step, speaks announcements, serves its tools (`next_step` etc.). Runs on a background queue; failures never block packing |
 | `app/db.py` | SQLite + photo folder in `backend/data/` (git-ignored): products, orders, sessions, photos, inspections, alerts |
 | `app/web.py` | camelCase API, state WebSocket, history, dashboard for the Next.js web station |
 | `app/main.py` | Device API, agent tools, demo helpers, `/report` page |
@@ -93,12 +93,12 @@ For voice tools, Agora's cloud must reach the laptop: run a tunnel, e.g.
 
 ## Not done yet / to verify
 
-1. **Agora live test.** Request fields marked `VERIFY` in `app/voice.py` (managed-mode
-   `llm.url`, `tts` block) are from the docs but untested; whether tool calls work in
-   managed mode is unconfirmed.
-2. **RTC tokens.** `AGORA_APP_CERTIFICATE` set → token generation raises
-   `NotImplementedError`. Use an App ID without certificate for the hackathon, or add
-   Agora's AccessToken2 builder.
+1. **Agora live test.** Agent start, context update, speak and leave were run against a
+   live account on 2026-11-28 (managed `openai` gpt-4.1-mini, `ares` ASR, managed MiniMax
+   `speech-2.6-turbo` TTS). Tool calls through the tunnel are not yet confirmed by a
+   spoken test: try "next" on `/voice-test`.
+2. **RTC tokens.** With `AGORA_APP_CERTIFICATE` set, `app/agora_token.py` builds
+   AccessToken2 tokens for the device and the agent (24 h).
 3. **GPT-luna live test** of inspection prompts with real product photos.
 4. **Device side is wired** (`app_backend`, `app_session`, `app_wifi`): it polls `/state`,
    posts photos and actions, and joins voice from `/voice`. Not yet run on a board.

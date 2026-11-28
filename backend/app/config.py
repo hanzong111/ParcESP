@@ -27,10 +27,13 @@ class Settings(BaseSettings):
     # --- Voice (Agora Conversational AI, managed mode) ---
     voice_mode: Literal["mock", "agora"] = "mock"
     agora_app_id: str = ""
-    agora_app_certificate: str = ""       # empty = no tokens (testing mode, UNCONFIRMED for agents)
+    agora_app_certificate: str = ""       # set = backend generates RTC tokens; empty = testing-mode project
     agora_customer_id: str = ""
     agora_customer_secret: str = ""
     agora_llm_model: str = "gpt-4.1-mini"  # Agora-managed model
+    agora_asr_vendor: str = "ares"         # speech-to-text: ares (Agora) | deepgram (managed)
+    agora_tts_model: str = "speech-2.6-turbo"   # managed MiniMax TTS (speech-02-* is not managed)
+    agora_tts_voice: str = "English_captivating_female1"
     # Public HTTPS URL of this backend (cloudflared/ngrok) so the agent's tools can reach us.
     public_base_url: str = ""
 

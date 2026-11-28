@@ -54,6 +54,13 @@ typedef struct {
     bool has_image;                    /**< GET /api/v1/products/{sku}/image is available. */
 } app_backend_line_t;
 
+/** Photo the voice agent asked the device to take (state "capture.kind"). */
+typedef enum {
+    APP_BACKEND_CAPTURE_NONE = 0,
+    APP_BACKEND_CAPTURE_LABEL,         /**< Label photo -> post_label (stage 1 or 4). */
+    APP_BACKEND_CAPTURE_PARCEL,        /**< Open-box photo -> post_inspection. */
+} app_backend_capture_t;
+
 /** Parsed GET /state. ~2 KB: keep instances in owned heap memory, not on a task stack. */
 typedef struct {
     uint32_t version;                  /**< Changes on every backend state change. */
@@ -84,6 +91,10 @@ typedef struct {
     bool has_last_result;              /**< A parcel was just recorded (stage 5). */
     char last_order_id[APP_BACKEND_ID_MAX];
     bool last_overridden;
+
+    /** Voice asked for a photo ("take the photo" / "next"). Serve each capture_seq once. */
+    app_backend_capture_t capture;
+    uint32_t capture_seq;
 } app_backend_state_t;
 
 typedef enum {

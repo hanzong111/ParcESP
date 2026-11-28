@@ -43,6 +43,7 @@ component dependencies, BSP audio format and verification steps are in the
 
 The station already calls `GET /api/v1/stations/{id}/voice` and forwards the
 returned credentials to the device adapter. The production backend must start
-its agent as numeric UID 9000. Its Agora provider still needs validation of the
-agent start request and support for RTC token generation on certificate-enabled
-projects. The Buzz prompt is available for Agent Studio.
+its agent as numeric UID 9000 (it does). The backend now generates RTC tokens and its
+agent start request was tested live. To hear the agent without a board, open
+`<backend>/voice-test?station=<id>` next to the simulator. The Buzz prompt is
+available for Agent Studio.
