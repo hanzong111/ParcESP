@@ -1,0 +1,5 @@
+dependencies:
+  agora_rtc:
+    path: third_party/agora_rtc
+  aosl:
+    path: third_party/aosl

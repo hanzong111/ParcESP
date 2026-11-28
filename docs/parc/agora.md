@@ -36,4 +36,13 @@ Agora console and hard-code it in a local test (don't commit secrets).
 
 ## Findings
 
-_(fill in: SDK name/version, ESP32-S31 support, sample rate/codec, memory use)_
+The device adapter uses the ESP32-S31 RTSA Lite 1.10.1 RISC-V archive and AOSL
+port from MyBot commit `81b34709d3a3fe2e1e9cbb0aef0e1c799326e1bb`. Its local
+component dependencies, BSP audio format and verification steps are in the
+[app_agora README](../../projects/parc/components/app_agora/README.md).
+
+The station already calls `GET /api/v1/stations/{id}/voice` and forwards the
+returned credentials to the device adapter. The production backend must start
+its agent as numeric UID 9000. Its Agora provider still needs validation of the
+agent start request and support for RTC token generation on certificate-enabled
+projects. The Buzz prompt is available for Agent Studio.
