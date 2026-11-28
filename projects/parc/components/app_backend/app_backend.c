@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "state_json.h"
@@ -16,7 +17,7 @@ static const char *TAG = "app_backend";
 
 #define RESPONSE_MAX        8192   /* Largest JSON reply we accept. */
 #define URL_MAX             (APP_BACKEND_URL_MAX + APP_BACKEND_STATION_ID_MAX + 48)
-#define TIMEOUT_SHORT_MS    5000
+#define TIMEOUT_SHORT_MS    10000  /* internet round trips (tunnel) */
 #define TIMEOUT_LABEL_MS    30000
 #define TIMEOUT_INSPECT_MS  90000
 #define TIMEOUT_VOICE_MS    20000
@@ -28,6 +29,7 @@ static const char *TAG = "app_backend";
 struct app_backend {
     app_backend_config_t config;
     char *response;            /* RESPONSE_MAX bytes, owned; reused by every call. */
+    esp_http_client_handle_t client;   /* persistent connection, NULL until first use */
 };
 
 typedef struct {
@@ -67,6 +69,71 @@ static esp_err_t map_status(int status)
     }
 }
 
+/* One persistent connection (HTTP keep-alive): over an HTTPS tunnel each new connection
+ * costs a slow TLS handshake and a burst of internal RAM, so reuse it across requests. */
+static void drop_connection(struct app_backend *b)
+{
+    if (b->client) {
+        esp_http_client_close(b->client);
+        esp_http_client_cleanup(b->client);
+        b->client = NULL;
+    }
+}
+
+static esp_err_t prepare(struct app_backend *b, const char *url, esp_http_client_method_t method,
+                         int timeout_ms, const char *content_type)
+{
+    if (!b->client) {
+        const esp_http_client_config_t config = {
+            .url = url,
+            .method = method,
+            .timeout_ms = timeout_ms,
+            .disable_auto_redirect = true,
+            .keep_alive_enable = true,
+            /* https:// base URLs (e.g. a cloudflared tunnel) are verified against
+             * ESP-IDF's built-in CA bundle; plain http:// ignores this. */
+            .crt_bundle_attach = esp_crt_bundle_attach,
+        };
+        b->client = esp_http_client_init(&config);
+        if (!b->client) {
+            return ESP_ERR_NO_MEM;
+        }
+    } else if (esp_http_client_set_url(b->client, url) != ESP_OK ||
+               esp_http_client_set_method(b->client, method) != ESP_OK ||
+               esp_http_client_set_timeout_ms(b->client, timeout_ms) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    if (content_type) {
+        esp_http_client_set_header(b->client, "Content-Type", content_type);
+    } else {
+        esp_http_client_delete_header(b->client, "Content-Type");
+    }
+    return ESP_OK;
+}
+
+/* Open + send the body. Fails without the server having seen a complete request. */
+static esp_err_t send_request(struct app_backend *b, size_t body_len,
+                              const body_part_t *parts, size_t part_count)
+{
+    esp_err_t err = esp_http_client_open(b->client, (int)body_len);
+    if (err != ESP_OK) {
+        return err == ESP_ERR_HTTP_EAGAIN ? ESP_ERR_TIMEOUT : ESP_FAIL;
+    }
+    for (size_t i = 0; i < part_count; ++i) {
+        const char *p = parts[i].data;
+        size_t left = parts[i].len;
+        while (left > 0) {
+            int written = esp_http_client_write(b->client, p, (int)left);
+            if (written <= 0) {
+                return ESP_FAIL;
+            }
+            p += written;
+            left -= (size_t)written;
+        }
+    }
+    return ESP_OK;
+}
+
 /* Send one request; on success the reply is in b->response (NUL-terminated), length in *out_len. */
 static esp_err_t perform(struct app_backend *b, esp_http_client_method_t method, const char *suffix,
                          int timeout_ms, const char *content_type,
@@ -83,42 +150,26 @@ static esp_err_t perform(struct app_backend *b, esp_http_client_method_t method,
         body_len += parts[i].len;
     }
 
-    const esp_http_client_config_t config = {
-        .url = url,
-        .method = method,
-        .timeout_ms = timeout_ms,
-        .disable_auto_redirect = true,
-    };
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (!client) {
-        return ESP_ERR_NO_MEM;
-    }
-    if (content_type) {
-        esp_http_client_set_header(client, "Content-Type", content_type);
-    }
-
-    esp_err_t err = esp_http_client_open(client, (int)body_len);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "%s: connect failed (%s)", suffix, esp_err_to_name(err));
-        esp_http_client_cleanup(client);
-        return err == ESP_ERR_HTTP_EAGAIN ? ESP_ERR_TIMEOUT : ESP_FAIL;
-    }
-    for (size_t i = 0; i < part_count && err == ESP_OK; ++i) {
-        const char *p = parts[i].data;
-        size_t left = parts[i].len;
-        while (left > 0) {
-            int written = esp_http_client_write(client, p, (int)left);
-            if (written <= 0) {
-                err = ESP_FAIL;
-                break;
-            }
-            p += written;
-            left -= (size_t)written;
+    /* A kept-alive connection may have been closed by the server or tunnel while idle:
+     * if sending fails, reconnect once. Safe: the server never got a complete request. */
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        err = prepare(b, url, method, timeout_ms, content_type);
+        if (err == ESP_OK) {
+            err = send_request(b, body_len, parts, part_count);
         }
+        if (err == ESP_OK) {
+            break;
+        }
+        drop_connection(b);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "%s: connect/send failed (%s)", suffix, esp_err_to_name(err));
+        return err;
     }
 
     size_t total = 0;
-    if (err == ESP_OK && esp_http_client_fetch_headers(client) < 0) {
+    if (esp_http_client_fetch_headers(b->client) < 0) {
         err = ESP_FAIL;
     }
     while (err == ESP_OK) {
@@ -126,7 +177,7 @@ static esp_err_t perform(struct app_backend *b, esp_http_client_method_t method,
             err = ESP_ERR_INVALID_RESPONSE;   /* reply too large */
             break;
         }
-        int got = esp_http_client_read(client, b->response + total, (int)(RESPONSE_MAX - 1 - total));
+        int got = esp_http_client_read(b->client, b->response + total, (int)(RESPONSE_MAX - 1 - total));
         if (got < 0) {
             err = ESP_FAIL;
         } else if (got == 0) {
@@ -135,9 +186,10 @@ static esp_err_t perform(struct app_backend *b, esp_http_client_method_t method,
             total += (size_t)got;
         }
     }
-    const int status = esp_http_client_get_status_code(client);
-    esp_http_client_close(client);
-    esp_http_client_cleanup(client);
+    const int status = esp_http_client_get_status_code(b->client);
+    if (err != ESP_OK || !esp_http_client_is_complete_data_received(b->client)) {
+        drop_connection(b);          /* unknown connection state: start fresh next time */
+    }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "%s: transfer failed (%s)", suffix, esp_err_to_name(err));
         return err;
@@ -316,6 +368,7 @@ esp_err_t app_backend_destroy(app_backend_handle_t *handle)
         return ESP_ERR_INVALID_ARG;
     }
     if (*handle) {
+        drop_connection(*handle);
         free((*handle)->response);
         free(*handle);
         *handle = NULL;
