@@ -1,6 +1,11 @@
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 pydantic-settings>=2.4,<3
+python-multipart>=0.0.9   # photo uploads
+pillow>=10                # image resize for the device
+zxing-cpp>=2.2            # QR / barcode decoding of shipping labels
+segno>=1.6                # QR generation for printable demo labels
+openai>=1.40              # GPT-luna vision (label fallback + inspection)
+httpx>=0.27,<1            # Agora REST + tests
 # tests
 pytest>=8,<9
-httpx>=0.27,<1

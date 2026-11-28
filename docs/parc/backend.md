@@ -3,61 +3,77 @@
 **You own:** `backend/` (Python FastAPI server), and on the device `app_backend/` (client
 for the server), `app_session/` (glue between the three parts), `main/`, `app_display/`,
 `app_config/`, `sdkconfig*`, `partitions.csv`.
-**Your contract:** [interfaces.md § HTTP API](interfaces.md#http-api-backend) and
-`app_backend.h`.
+**Your contract:** [interfaces.md § HTTP API](interfaces.md#http-api-backend) (device),
+[§ Web station API](interfaces.md#web-station-api-frontend-nextjs--camelcase) (web).
 
 ## What the backend does
 
-1. Make an Agora RTC token for the device (needs the App Certificate).
-2. Start an Agora Conversational AI agent in that channel (REST API, customer ID/secret,
-   with your LLM / TTS / ASR settings) and stop it later.
-3. Return `{session_id, app_id, channel, token, uid}` to the device.
+It runs the five packing stages for every station and is the single source of truth
+([architecture.md](architecture.md#the-five-stages)):
 
-No audio passes through the backend.
+| Module | Job |
+| --- | --- |
+| `app/workflow.py` | The per-station state machine (stages 1–5). Screen taps, web buttons and voice tool calls all call the same methods |
+| `app/vision.py` | Label QR/barcode decoding (zxing-cpp), GPT-luna fallback for unreadable labels, GPT-luna box inspection. The pass/fail rule is ours, not the model's: counts must match, nothing unexpected, confidence ≥ threshold |
+| `app/voice.py` | Agora Conversational AI agent per station (managed LLM/ASR/TTS): load order, speak, tools. Runs on a background queue; failures never block packing |
+| `app/db.py` | SQLite + photo folder in `backend/data/` (git-ignored): products, orders, sessions, photos, inspections, alerts |
+| `app/web.py` | camelCase API, state WebSocket, history, dashboard for the Next.js web station |
+| `app/main.py` | Device API, agent tools, demo helpers, `/report` page |
+| `seed/demo.json` | Demo products and orders (loaded into an empty database) |
 
-## Loop
+## Run it
 
 ```sh
 cd backend
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env          # all mock by default: no accounts needed
 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-curl -X POST localhost:8000/api/v1/sessions -H 'content-type: application/json' -d '{"device_id":"x"}'
-.venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q # (machines with ROS: prefix with `env -u PYTHONPATH`)
 ```
 
-`PARC_MODE=mock` (default) returns fake sessions; `PARC_MODE=agora` uses
-`AgoraProvider` in `app/providers.py` (to be written). Secrets go in `backend/.env`
-(git-ignored), never in git.
+Open `http://localhost:8000/docs` (try every endpoint) and `http://localhost:8000/report`.
 
-## Tasks
+## Try the whole flow from a laptop (no device)
 
-1. Implement `AgoraProvider.start/stop` from Agora's current Conversational AI docs.
-2. Implement `app_backend.c` on the device with `esp_http_client` + JSON
-   (`espressif/cjson`), 10 s timeout, using the same JSON as the mock.
-3. Device Wi-Fi: bring it up in `main` from `app_config_load_wifi()` (credentials are set
-   in Vibe Mode) before `app_session_create()`.
-4. Replace the `PARC_BACKEND_BASE_URL` / `PARC_DEVICE_ID` `#define`s in `main/main.c`
-   (Kconfig or NVS).
-5. Join the parts step by step ([workflow.md](workflow.md#joining-the-parts)).
-   `app_session` already runs the whole flow against the stubs; see its
-   [README](../../projects/parc/components/app_session/README.md).
-6. Known issue: full `idf.py build` fails the bootloader size check (0x6120 > 0x6000),
-   inherited from the template; `idf.py app` and `iris system-update` are what we use.
+```sh
+curl -o label.png localhost:8000/api/v1/orders/ORD-1001/label.png          # printable label
+curl -F photo=@label.png localhost:8000/api/v1/stations/st1/label         # stage 1
+curl -X POST localhost:8000/api/v1/stations/st1/next                      # stage 2
+curl -F photos=@box.jpg localhost:8000/api/v1/stations/st1/inspect        # stage 3 (any JPEG in mock)
+curl -F photo=@label.png localhost:8000/api/v1/stations/st1/label         # stages 4 + 5
+```
+
+Demo data: `ORD-1001`, `ORD-1002`, `ORD-1004` open; `ORD-1003` cancelled. Reset with
+`POST /api/v1/admin/seed`. Upload real product photos (used by inspection and shown on
+screens) with `PUT /api/v1/admin/products/{sku}/image`.
+
+## Modes (`backend/.env`)
+
+| Setting | Mock (default) | Real |
+| --- | --- | --- |
+| `VISION_MODE` | Labels still decode for real; inspection answers `MOCK_INSPECTION=pass\|fail` | `openai` + `OPENAI_API_KEY`, `VISION_MODEL=gpt-luna` (check the exact model ID) |
+| `VOICE_MODE` | Logs what the agent would say | `agora` + `AGORA_APP_ID`, `AGORA_CUSTOMER_ID/SECRET`, `PUBLIC_BASE_URL` |
+
+For voice tools, Agora's cloud must reach the laptop: run a tunnel, e.g.
+`cloudflared tunnel --url http://localhost:8000`, and put its HTTPS URL in `PUBLIC_BASE_URL`.
+
+## Not done yet / to verify
+
+1. **Agora live test.** Request fields marked `VERIFY` in `app/voice.py` (managed-mode
+   `llm.url`, `tts` block) are from the docs but untested; whether tool calls work in
+   managed mode is unconfirmed.
+2. **RTC tokens.** `AGORA_APP_CERTIFICATE` set → token generation raises
+   `NotImplementedError`. Use an App ID without certificate for the hackathon, or add
+   Agora's AccessToken2 builder.
+3. **GPT-luna live test** of inspection prompts with real product photos.
+4. **Device side** (`app_backend`, `app_session`): still the old voice-session stubs.
+   Rewrite as a thin client: poll `/state`, post photos and actions, get join params
+   from `/voice` (needs camera capture — owner to agree with frontend).
+5. In-progress parcels live in memory: restarting the backend drops them (records stay).
+6. Known firmware issue: full `idf.py build` fails the bootloader size check
+   (0x6120 > 0x6000), from the template; `idf.py app` and `iris system-update` work.
+7. Device Wi-Fi from `app_config_load_wifi()`; replace the `PARC_BACKEND_BASE_URL` define.
 
 Demo install (anyone with the board): `python mosaico.py iris system-update --project projects/parc`
 (`recover` first only for a blank board); see
 [.agents/skills/mosaico-device-operations](../../.agents/skills/mosaico-device-operations/SKILL.md).
-
-## Option: no laptop (backend logic on the device)
-
-`app_backend.h` stays the same, so this is a change inside your part only:
-`app_backend.c` calls Agora's REST API directly instead of our server.
-
-| | Laptop backend (default) | On the device |
-| --- | --- | --- |
-| Secrets | Stay on the laptop | Compiled into firmware — fine for a private demo, **never publish it as an Idea**; rotate keys after |
-| Speed to build | Fast (Python, hot reload) | Slower (C, HTTPS, flash each change) |
-| Tokens | Generated with Agora's library | Easiest with an App ID in testing mode (no certificate/token) |
-| Demo day | Laptop must be on the same network | Board alone on Wi-Fi |
-
-Suggested path: build it on the laptop first, move it on-device only if the demo needs
-to stand alone.

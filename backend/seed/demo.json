@@ -1,0 +1,18 @@
+{
+  "products": [
+    {"sku": "MUG-BLU", "name": "Ceramic mug", "variant": "Blue, 350 ml"},
+    {"sku": "MUG-RED", "name": "Ceramic mug", "variant": "Red, 350 ml"},
+    {"sku": "NB-A5", "name": "Notebook", "variant": "A5, dotted"},
+    {"sku": "PEN-BLK", "name": "Gel pen", "variant": "Black, 0.5 mm"}
+  ],
+  "orders": [
+    {"id": "ORD-1001", "status": "open",
+     "lines": [{"sku": "MUG-BLU", "qty": 2}, {"sku": "NB-A5", "qty": 1}]},
+    {"id": "ORD-1002", "status": "open",
+     "lines": [{"sku": "MUG-RED", "qty": 1}, {"sku": "PEN-BLK", "qty": 3}, {"sku": "NB-A5", "qty": 2}]},
+    {"id": "ORD-1003", "status": "cancelled",
+     "lines": [{"sku": "PEN-BLK", "qty": 1}]},
+    {"id": "ORD-1004", "status": "open",
+     "lines": [{"sku": "MUG-BLU", "qty": 1}]}
+  ]
+}

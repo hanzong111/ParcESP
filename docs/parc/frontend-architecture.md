@@ -1,6 +1,15 @@
 # Frontend architecture plan (for backend)
 
-Status: **proposal**, 2026-11-28. Nothing here is in [interfaces.md](interfaces.md) yet.
+> **Superseded in part (2026-11-28, agreed by the team lead):** the backend owns the
+> 5-stage packing workflow (label → voice-guided packing → vision inspection → final label
+> check → record). There is **no per-product scanning**; the browser runs **no packing
+> rules** and only renders backend state and calls its actions. The built web API is in
+> [interfaces.md § Web station API](interfaces.md#web-station-api-frontend-nextjs--camelcase):
+> camelCase as requested here, under `/api/v1/web`, with a state WebSocket, history and
+> dashboard. Voice commands use agent tools, not transcripts. Sections below that assume
+> browser-owned state, `product_scanned` events or `/fulfilments` are out of date.
+
+Status: **proposal**, 2026-11-28.
 When backend builds an endpoint below, move its contract into `interfaces.md` in the
 same commit (team rule).
 

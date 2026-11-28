@@ -1,7 +1,7 @@
 # ParcESP — Claude instructions
 
-ParcESP is a **hackathon** project: one ESP-Mosaico Idea (a voice AI assistant on the
-Mosaico) built by three people in parallel. Speed matters: keep checks and process light.
+ParcESP is a **hackathon** project: one ESP-Mosaico Idea (a voice-guided packing-station
+assistant on the Mosaico: label scan → guided packing → vision inspection → final check → record) built by three people in parallel. Speed matters: keep checks and process light.
 
 The upstream ESP-Mosaico workspace rules still apply (pinned ESP-IDF, esp32s31 target,
 device operations only through `python mosaico.py`):
@@ -13,7 +13,8 @@ device operations only through `python mosaico.py`):
 Before doing any other work, ask the user which part they are working on, with the
 AskUserQuestion tool, options:
 
-- **Frontend** — the on-screen UI (GSP scene + `app_ui`), tested in the simulator
+- **Frontend** — the device screen (GSP scene + `app_ui`, tested in the simulator) and
+  the Next.js web station in `frontend/`
 - **Agora voice** — live voice on the device (`app_agora`: mic, speaker, Agora RTC)
 - **Backend** — the server in `backend/`, the device client `app_backend`, and the
   device glue (`main`, `app_session`, Wi-Fi, config)
@@ -32,7 +33,7 @@ Mosaico device (projects/parc/)                      Laptop / cloud
 
 | Part | Owns | Quick check before merging |
 | --- | --- | --- |
-| Frontend | `projects/parc/components/app_ui/` | `python mosaico.py project sim --project projects/parc --interactive` |
+| Frontend | `projects/parc/components/app_ui/`, `frontend/` | `python mosaico.py project sim --project projects/parc --interactive` |
 | Agora | `projects/parc/components/app_agora/` | `idf.py -C projects/parc app` |
 | Backend | `backend/`, `projects/parc/components/{app_backend,app_session,app_display,app_config}/`, `projects/parc/main/`, `sdkconfig*`, `partitions.csv` | `cd backend && .venv/bin/python -m pytest -q` and `idf.py -C projects/parc app` |
 
