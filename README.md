@@ -1,3 +1,18 @@
+# ParcESP
+
+Hackathon project: a voice AI assistant as an ESP-Mosaico Idea. **Team docs:
+[docs/parc/README.md](docs/parc/README.md)** — setup, architecture, who owns what.
+
+| Part | Lives in |
+| --- | --- |
+| Frontend (screen UI) | `projects/parc/components/app_ui/` |
+| Agora (live voice) | `projects/parc/components/app_agora/` |
+| Backend (server, device client, glue) | `backend/`, `projects/parc/components/app_backend/`, `app_session/`, `projects/parc/main/` |
+
+The rest of this README is the upstream ESP-Mosaico workspace guide.
+
+---
+
 # ESP-Mosaico Vibe
 
 [简体中文](README_CN.md)

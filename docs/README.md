@@ -2,6 +2,8 @@
 
 [简体中文](README_CN.md)
 
+**ParcESP team docs: [parc/README.md](parc/README.md)**
+
 - [Device modes: Vibe Mode and ROM Download Mode](device-modes.md)
 - [Project creation and selection](project-init.md)
 - [Reusing Vibe Mode settings](vibe-settings.md)
