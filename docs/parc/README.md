@@ -9,4 +9,6 @@ Start here, then read the guide for your part.
 
 Part guides: [Frontend](frontend.md) · [Agora voice](agora.md) · [Backend](backend.md)
 
+Proposals: [Frontend architecture plan](frontend-architecture.md) — web station + what backend needs to add
+
 Upstream ESP-Mosaico workspace docs: [docs/README.md](../README.md).
