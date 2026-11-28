@@ -1,4 +1,4 @@
-idf_component_register(SRCS "app_ui.c" "src/station_model.c" "src/station_view.c"
+idf_component_register(SRCS "app_ui.c" "src/station_model.c" "src/station_view.c" "src/buzz.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "src"
     REQUIRES esp-gsp)

@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "bundle_gsp.h"
+#include "buzz.h"
 #include "station_model.h"
 #include "station_view.h"
 
@@ -63,6 +64,7 @@ struct app_ui {
     void *pump;
     uint32_t orders_done;
     char last_counted[24];
+    buzz_t buzz;              /* mascot; decoration only */
     esp_gsp_err_t last_error;
 };
 
@@ -109,6 +111,10 @@ static void after_model(struct app_ui *state, bool changed)
     if (changed) {
         remember_error(state, sv_render(state->ui, m));
         render_toast(state);
+        buzz_instance_t instance;
+        buzz_mood_t mood;
+        sv_buzz_pick(m, &instance, &mood);
+        remember_error(state, buzz_set(&state->buzz, state->ui, instance, mood));
     }
     if (m->request_count == 0) {
         return;
@@ -174,9 +180,12 @@ static void pump(esp_gsp_handle_t ui, void *ctx)
     after_model(state, sm_tick(&state->model, PUMP_PERIOD_MS));
 
     if (atomic_exchange(&state->status_dirty, false)) {
-        remember_error(state, sv_render_voice(state->ui,
-                                              (app_ui_status_t)atomic_load(&state->status)));
+        const app_ui_status_t status = (app_ui_status_t)atomic_load(&state->status);
+        remember_error(state, sv_render_voice(state->ui, status));
+        remember_error(state, buzz_set_speaking(&state->buzz, state->ui,
+                                                status == APP_UI_STATUS_SPEAKING));
     }
+    remember_error(state, buzz_tick(&state->buzz, state->ui, PUMP_PERIOD_MS));
     if (message_dirty) {
         memcpy(state->session_message, message, sizeof(message));
         render_toast(state);
@@ -339,6 +348,8 @@ esp_gsp_err_t app_ui_create(esp_gsp_handle_t ui, const app_ui_callbacks_t *callb
     remember_error(state, sv_render_voice(ui, APP_UI_STATUS_IDLE));
     remember_error(state, sv_render_toast(ui, NULL));
     remember_error(state, sv_render_sim(ui, false, false, NULL));
+    buzz_init(&state->buzz);
+    remember_error(state, buzz_set(&state->buzz, ui, BUZZ_BIG, BUZZ_SLEEPY));
     esp_gsp_err_t err = state->last_error;
     if (err == ESP_GSP_OK) {
         state->pump = esp_gsp_timer_create(ui, PUMP_PERIOD_MS, pump, state);

@@ -34,3 +34,22 @@ chip, sustained two-way audio, leave/rejoin and speaker playback. The mock
 backend supplies placeholder credentials, so it exercises the packing screen
 with voice unavailable. The Buzz prompt is available in
 [packing-agent-prompt.md](packing-agent-prompt.md) for Agent Studio.
+
+## Buzz voice preset
+
+Use the **Custom** configuration under **Voice & models** in Agora Agent Studio.
+
+| Setting | Value |
+| --- | --- |
+| Speech recognition | Agora ARES |
+| Recognition languages | `en-US,zh-CN,ms-MY` |
+| Language model | OpenAI GPT-4.1 Mini (`gpt-4.1-mini`) |
+| Text to speech | MiniMax Speech 2.6 Turbo (`speech-2.6-turbo`) |
+| Voice | Airheaded Girl (`Korean_AirheadedGirl`) |
+
+Apply the same preset in the backend when it starts an agent through REST v2.
+Set the ARES `asr.language` string to the value above, the language model in
+`llm.params.model`, and `tts.vendor` to `minimax` with managed credentials.
+Set `tts.params.model` and `tts.params.voice_setting.voice_id` to the values
+above. Check recognition and playback in each language, then switch languages
+mid-order and confirm Buzz keeps its place.

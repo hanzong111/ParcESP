@@ -26,7 +26,7 @@ add_subdirectory("${ESP_GSP_COMPONENT_DIR}/tools/sim_bridge" sim_bridge)
 set(PARC_COMPONENTS "${CMAKE_CURRENT_LIST_DIR}/../..")
 set(PARC_CJSON "${PARC_COMPONENTS}/../managed_components/espressif__cjson/cJSON")
 find_package(CURL QUIET)
-set(UI_SOURCES ../app_ui.c ../src/station_model.c ../src/station_view.c platform_pc.c sim_backend.c)
+set(UI_SOURCES ../app_ui.c ../src/station_model.c ../src/station_view.c ../src/buzz.c platform_pc.c sim_backend.c)
 set(UI_INCLUDES ../include ../src)
 if(CURL_FOUND AND EXISTS "${PARC_CJSON}/cJSON.c")
     list(APPEND UI_SOURCES live_backend.c

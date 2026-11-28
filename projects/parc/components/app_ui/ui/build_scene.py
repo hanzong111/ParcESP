@@ -284,9 +284,10 @@ group("pg_done", 0, 96, 480, 384)
 swatch("dn_banner", 40, 100, 400, 68, GREEN, parent="pg_done", radius=16)
 text(48, 100, 48, 68, "✓", parent="dn_banner", size=32, bold=True, color=DARK,
      align="center")
-dyn("dn_title", 100, 106, 330, 30, "Order complete", parent="dn_banner", size=22,
+# Text stops at x 368: the mini Buzz sits at the banner's right end.
+dyn("dn_title", 100, 106, 268, 30, "Order complete", parent="dn_banner", size=22,
     bold=True, color=DARK)
-dyn("dn_sub", 100, 136, 330, 24, "", parent="dn_banner", size=15, color=DARK)
+dyn("dn_sub", 100, 136, 268, 24, "", parent="dn_banner", size=15, color=DARK)
 text(52, 176, 260, 20, "VERIFIED QUANTITIES", parent="pg_done", size=12, bold=True,
      color=MUTED)
 for i in range(MAX_LINES):
@@ -299,6 +300,122 @@ for i in range(MAX_LINES):
 dyn("dn_stats", 40, 358, 400, 34, "", parent="pg_done", size=15, color=MUTED,
     overflow="clip")
 button("dn_next", 40, 396, 400, 60, "Next order →", parent="pg_done")
+
+
+# ====================================================================
+# Buzz: robotic bee mascot (purely decorative; see src/buzz.c)
+# Built from rounded rectangles and glyphs: no bitmaps, a few KB in the bundle.
+# The visor face, glow pods and extras change with the UI state; float, wing
+# flaps and the scan line are framework-run property animations.
+# ====================================================================
+BZ_YELLOW = "#FFC542"
+BZ_NAVY = "#1C2330"
+BZ_MINT = "#65D6BD"
+BZ_WING = "#BFEFF8"
+BZ_CREAM = "#FFF2E5"
+BZ_PINK = "#FF8FA3"
+# Navy parts sit on the navy screen background: a 1 px light edge keeps them visible.
+BZ_EDGE = "#8FA3B3"
+BZ_STALK = "#4A5866"
+BZ_FLOAT = 4   # px up/down
+
+
+def buzz(p, bx, by, s, parent, extras):
+    """Buzz in a 100*s square at absolute (bx, by)."""
+    def S(v):
+        """Scaled size (never below 1 px)."""
+        return max(1, round(v * s))
+
+    def P(v):
+        """Scaled position offset; may be negative (wings and extras overhang the box)."""
+        return round(v * s)
+
+    def at(x, y, w, h):
+        return bx + P(x), by + P(y), S(w), S(h)
+
+    def F(v):
+        """Font size: reuse sizes the scene already bakes (>= 12) so Buzz adds no fonts."""
+        return max(12, S(v))
+
+    # Root: its y floats (dynamic, relative to the parent page/banner).
+    px, py = abs_pos[parent]
+    objects.append({
+        "type": "container", "parent_name": parent, "name": p,
+        "x": bx - px,
+        "y": {"default": by - py, "min": by - py - BZ_FLOAT, "max": by - py + BZ_FLOAT},
+        "w": S(100), "h": S(100),
+    })
+    abs_pos[p] = (bx, by)
+
+    # Wings (behind everything); their height flaps.
+    for side, wx in (("wl", -12), ("wr", 78)):
+        x, y, w, h = at(wx, 46, 34, 24)
+        objects.append({
+            "type": "container", "parent_name": p, "name": f"{p}_{side}",
+            "x": x - bx, "y": y - by, "w": w,
+            "h": {"default": h, "min": S(12), "max": h},
+            "radius": S(12), "bg_color": BZ_WING, "bg_opacity": 210, "opacity": 255,
+        })
+    # Antennae: dark stalks, yellow tips.
+    for ax in (32, 65):
+        box(None, *at(ax, 4, 3, 16), parent=p, bg_color=BZ_STALK)
+        box(None, *at(ax - 5, 0, 12, 12), parent=p, bg_color=BZ_YELLOW, radius=S(6))
+    # Body with the cream box badge, and dark hands.
+    box(None, *at(32, 70, 36, 26), parent=p, bg_color=BZ_YELLOW, radius=S(13))
+    box(None, *at(44, 77, 12, 11), parent=p, bg_color=BZ_CREAM, radius=S(3),
+        border_color=BZ_NAVY, border_width=1)
+    # Head, headphone pods (their glow follows the mood) and the visor.
+    box(None, *at(12, 14, 76, 62), parent=p, bg_color=BZ_YELLOW, radius=S(30))
+    for side, ox in (("gl", 6), ("gr", 82)):
+        box(None, *at(ox, 32, 12, 26), parent=p, bg_color=BZ_NAVY, radius=S(6),
+            border_color=BZ_EDGE, border_width=1)
+        swatch(f"{p}_{side}", *at(ox + 3, 38, 6, 14), BZ_MINT, parent=p, radius=S(3))
+    # Hands in front of the head, hugging the body like the reference.
+    for hx in (24, 63):
+        box(None, *at(hx, 76, 13, 13), parent=p, bg_color=BZ_NAVY, radius=S(7),
+            border_color=BZ_EDGE, border_width=1)
+    box(f"{p}_visor", *at(22, 24, 56, 40), parent=p, bg_color=BZ_NAVY,
+        radius=S(16), clip_children=True)
+    # Scan line sweeping across the visor (scanning state).
+    vx, vy = abs_pos[f"{p}_visor"]
+    objects.append({
+        "type": "container", "parent_name": f"{p}_visor", "name": f"{p}_scan",
+        "x": {"default": S(4), "min": S(4), "max": S(49)}, "y": S(5),
+        "w": S(3), "h": S(30), "bg_color": BZ_MINT, "hidden": True,
+        "bind": f"{p}_scan", "bind_target": "visible",
+    })
+    # LED face: eyes and mouth are glyphs, so one label each covers every mood.
+    for cx in (26, 68):
+        box(None, *at(cx, 49, 6, 4), parent=p, bg_color=BZ_PINK, radius=S(2))
+    dyn(f"{p}_eyes", *at(22, 28, 56, 20), "^  ^", parent=p, size=F(16), bold=True,
+        color=BZ_MINT, align="center", overflow="clip")
+    # The curved-mouth glyphs live only in this label's font (not the scene charset).
+    dyn(f"{p}_mouth", *at(22, 46, 56, 14), "◡", parent=p, size=F(13), bold=True,
+        color=BZ_PINK, align="center", overflow="clip", font_charset="◡◠")
+    # Mood extras around the head.
+    group(f"{p}_spk", *at(-6, 2, 112, 40), parent=p)
+    text(*at(-6, 14, 14, 16), "✦", parent=f"{p}_spk", size=F(14), bold=True,
+         color=BZ_YELLOW)
+    text(*at(92, 2, 14, 16), "✦", parent=f"{p}_spk", size=F(12), bold=True,
+         color=BZ_MINT)
+    if not extras:
+        return
+    group(f"{p}_bub", *at(72, -6, 30, 18), parent=p, bg_color="#FFFFFF", radius=S(9))
+    text(*at(72, -6, 30, 18), "•••", parent=f"{p}_bub", size=F(10), bold=True,
+         color=BZ_NAVY, align="center")
+    text(*at(84, -2, 20, 18), "z", parent=p, name=f"{p}_z", size=F(15), bold=True,
+         color=BZ_MINT, hidden=True, bind=f"{p}_z", bind_target="visible")
+    text(*at(-4, 0, 22, 22), "!!", parent=p, name=f"{p}_alert", size=F(17), bold=True,
+         color=RED, hidden=True, bind=f"{p}_alert", bind_target="visible")
+    text(*at(94, 34, 22, 22), ")))", parent=p, name=f"{p}_wave", size=F(12),
+         bold=True, color=BZ_MINT, hidden=True, bind=f"{p}_wave",
+         bind_target="visible")
+
+
+# Status screens: right of the status icon (x 190–290), above the title (y 226).
+buzz("bz", 318, 110, 1.0, "pg_status", extras=True)
+# Order complete: right end of the banner (text stops at x 368).
+buzz("bm", 374, 104, 0.6, "dn_banner", extras=False)
 
 
 # ====================================================================
