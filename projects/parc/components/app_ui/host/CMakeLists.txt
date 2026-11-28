@@ -21,6 +21,6 @@ endif()
 
 add_subdirectory("${ESP_GSP_COMPONENT_DIR}/tools/sim_bridge" sim_bridge)
 gsp_add_backend(ui_backend
-    SOURCES ../app_ui.c platform_pc.c
-    INCLUDE_DIRECTORIES ../include
+    SOURCES ../app_ui.c ../src/station_model.c ../src/station_view.c platform_pc.c sim_backend.c
+    INCLUDE_DIRECTORIES ../include ../src
     SCENES ../ui/main.json)

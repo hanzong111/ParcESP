@@ -42,8 +42,8 @@ typedef struct {
 
 /** Value copy for diagnostics; no pointers into private controller state. */
 typedef struct {
-    uint32_t count;             /**< Template counter, kept until the real scene replaces it. */
-    bool celebrating;           /**< Template animation active. */
+    uint32_t count;             /**< Orders completed since start-up. */
+    bool celebrating;           /**< Always false (kept for ABI compatibility). */
     app_ui_status_t status;     /**< Last status passed to app_ui_set_status(). */
     esp_gsp_err_t last_error;   /**< Most recent callback/setter error, or ESP_GSP_OK. */
 } app_ui_snapshot_t;
