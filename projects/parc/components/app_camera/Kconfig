@@ -1,0 +1,38 @@
+menu "ParcESP camera"
+
+    config PARC_CAMERA_FAKE
+        bool "Use a built-in test photo instead of the camera module"
+        default n
+        help
+            Every capture returns a built-in photo of the ORD-2000 demo label, for
+            boards without a camera module. Leave off to use the real camera.
+
+    config PARC_CAMERA_JPEG_QUALITY
+        int "JPEG quality (1-100)"
+        range 30 100
+        default 75
+        help
+            Higher keeps QR codes and small items sharper; the backend accepts up to 2 MB.
+
+    config PARC_CAMERA_SETTLE_FRAMES
+        int "Stale frames to drop before taking a photo"
+        range 0 60
+        default 2
+
+    config PARC_CAMERA_BUFFERS
+        int "Camera frame buffers"
+        range 1 4
+        default 1
+        help
+            1 at 1280x720, as the reference esp-mosaico-claw app does ("keep high-resolution
+            defaults lean"); two 1.8 MB buffers stalled the DVP capture on this board.
+
+    config PARC_CAMERA_WIDTH
+        int "Requested width (0 = sensor default)"
+        default 0
+
+    config PARC_CAMERA_HEIGHT
+        int "Requested height (0 = sensor default)"
+        default 0
+
+endmenu

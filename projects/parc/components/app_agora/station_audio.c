@@ -47,7 +47,7 @@ esp_err_t station_audio_open(station_audio_t *audio)
                          esp_codec_dev_open(audio->speaker, &format) == ESP_CODEC_DEV_OK;
     if (!audio->speaker_open ||
         esp_codec_dev_set_in_gain(audio->mic, 24.0f) != ESP_CODEC_DEV_OK ||
-        esp_codec_dev_set_out_vol(audio->speaker, 40) != ESP_CODEC_DEV_OK) {
+        esp_codec_dev_set_out_vol(audio->speaker, 80) != ESP_CODEC_DEV_OK) {
         station_audio_close(audio);
         return ESP_FAIL;
     }

@@ -12,12 +12,19 @@
 #include "app_session_map.h"
 #include "app_ui_station.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 
 static const char *TAG = "app_session";
+
+#ifdef CONFIG_PARC_VOICE
+#define PARC_VOICE_ENABLED true
+#else
+#define PARC_VOICE_ENABLED false
+#endif
 
 #define SESSION_QUEUE_LEN       8
 #define SESSION_TASK_STACK      8192
@@ -282,7 +289,11 @@ static void try_join_voice(struct app_session *s)
 
 static void handle_talk(struct app_session *s, bool on)
 {
-    s->voice_wanted = on;
+    s->voice_wanted = on && PARC_VOICE_ENABLED;
+    if (!PARC_VOICE_ENABLED) {
+        set_voice_status(s, APP_UI_STATUS_IDLE, "Voice is turned off in this build");
+        return;
+    }
     if (!s->agora) {
         set_voice_status(s, APP_UI_STATUS_ERROR, "Voice not available on this device");
         return;
@@ -375,7 +386,7 @@ esp_err_t app_session_create(const app_session_config_t *config, app_session_han
         return ESP_ERR_NO_MEM;
     }
     atomic_init(&s->ui, NULL);
-    s->voice_wanted = true;   /* hands-free by default */
+    s->voice_wanted = PARC_VOICE_ENABLED;   /* off: no voice attempts */
     esp_err_t err = ESP_ERR_NO_MEM;
     s->queue = xQueueCreate(SESSION_QUEUE_LEN, sizeof(session_event_t));
     if (!s->queue) {
@@ -400,7 +411,10 @@ esp_err_t app_session_create(const app_session_config_t *config, app_session_han
         .on_remote_speaking = on_remote_speaking,
         .ctx = s,
     };
-    if (app_agora_create(&agora_callbacks, &s->agora) != ESP_OK) {
+    if (!PARC_VOICE_ENABLED) {
+        s->agora = NULL;
+        ESP_LOGI(TAG, "voice disabled (CONFIG_PARC_VOICE)");
+    } else if (app_agora_create(&agora_callbacks, &s->agora) != ESP_OK) {
         ESP_LOGW(TAG, "voice unavailable");
         s->agora = NULL;
     }

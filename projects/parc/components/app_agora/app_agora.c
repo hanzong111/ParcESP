@@ -58,6 +58,9 @@ struct app_agora {
 };
 
 static const char *TAG = "app_agora";
+/* TEMPORARY voice diagnostics (counts only; remove after debugging). */
+static volatile uint32_t diag_rx_total, diag_rx_agent_pcm, diag_rx_other, diag_tx_ok, diag_tx_fail;
+static volatile uint32_t diag_last_uid, diag_last_type;
 /* RTSA has one process-wide callback table and allows one init attempt. */
 static portMUX_TYPE callback_lock = portMUX_INITIALIZER_UNLOCKED;
 static struct app_agora *active;
@@ -114,6 +117,14 @@ static void on_audio(connection_id_t connection, uint32_t uid, uint16_t timestam
                      const void *pcm, size_t bytes, const audio_frame_info_t *info)
 {
     (void)timestamp;
+    diag_rx_total++;
+    diag_last_uid = uid;
+    diag_last_type = info ? (uint32_t)info->data_type : 999;
+    if (uid == AGENT_UID && info && info->data_type == AUDIO_DATA_TYPE_PCM) {
+        diag_rx_agent_pcm++;
+    } else {
+        diag_rx_other++;
+    }
     if (uid != AGENT_UID || !pcm || !info || info->data_type != AUDIO_DATA_TYPE_PCM ||
         !bytes || bytes > sizeof(((playback_frame_t *)0)->pcm) || bytes % sizeof(int16_t)) {
         return;
@@ -258,7 +269,19 @@ static void service_rtc(struct app_agora *a)
             a->capture[i] = a->capture[2 * i];
         }
         audio_frame_info_t frame = {.data_type = AUDIO_DATA_TYPE_PCM};
-        agora_rtc_send_audio_data(a->connection, a->capture, sizeof(a->capture) / 2, &frame);
+        if (agora_rtc_send_audio_data(a->connection, a->capture, sizeof(a->capture) / 2, &frame) == 0) {
+            diag_tx_ok++;
+        } else {
+            diag_tx_fail++;
+        }
+    }
+    static TickType_t diag_next;
+    if (xTaskGetTickCount() >= diag_next) {
+        diag_next = xTaskGetTickCount() + pdMS_TO_TICKS(5000);
+        ESP_LOGW(TAG, "DIAG rx_total=%u agent_pcm=%u other=%u (last uid=%u type=%u) tx_ok=%u tx_fail=%u muted=%d",
+                 (unsigned)diag_rx_total, (unsigned)diag_rx_agent_pcm, (unsigned)diag_rx_other,
+                 (unsigned)diag_last_uid, (unsigned)diag_last_type, (unsigned)diag_tx_ok,
+                 (unsigned)diag_tx_fail, (int)a->muted);
     }
 }
 

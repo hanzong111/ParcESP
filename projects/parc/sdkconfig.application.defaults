@@ -7,3 +7,24 @@ CONFIG_ESP_IRIS_HEALTH_TIMEOUT_MS=45000
 # ParcESP: HTTPS to the backend (tunnel) — keep TLS buffers in PSRAM so the display's
 # DMA transfers keep enough internal RAM.
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# ParcESP: camera module (left slot), as in the BSP camera_photo_app example.
+CONFIG_MOSAICO_MODULE_CAMERA=y
+CONFIG_CAMERA_OV3640=y
+CONFIG_CAMERA_OV3640_AUTO_DETECT_DVP_INTERFACE_SENSOR=y
+CONFIG_CAMERA_OV3640_DVP_YUV422_UYVY_1024X768_25FPS=y
+CONFIG_CAMERA_OV3640_DVP_DEFAULT_FMT_YUV422_UYVY_1024X768_25FPS=y
+CONFIG_ESP_VIDEO_ENABLE_DVP_VIDEO_DEVICE=y
+# Camera driver (DVP/esp_video) is validated at 1000 Hz, as in the BSP camera examples.
+CONFIG_FREERTOS_HZ=1000
+
+# ParcESP: Agora RTC + audio + Wi-Fi + HTTPS exhausted internal RAM (min free 68 bytes),
+# breaking TLS handshakes and display rendering. Let small allocations and Wi-Fi/lwIP
+# buffers use PSRAM, as the BSP camera example does, and allow more sockets for Agora.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_LWIP_MAX_SOCKETS=16
+
+# ParcESP: a full packing-screen render (plus the Buzz animation) queues more than the
+# default 24 UI commands; under voice load app_ui_create then fails with ESP_GSP_ERR_TIMEOUT.
+CONFIG_ESP_GSP_QUEUE_DEPTH=128

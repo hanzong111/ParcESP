@@ -6,6 +6,8 @@
 #include "app_wifi.h"
 #include "esp_iris.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "iris_ota_support.h"
 #include "iris_screen_mirror.h"
 #include "mbedtls/platform_util.h"
@@ -14,6 +16,9 @@
 #include "ui_bundle.h"
 
 static const char *TAG = "parc";
+
+#define UI_CREATE_ATTEMPTS 5
+#define UI_CREATE_RETRY_MS 300
 
 /* Backend address and station ID: `idf.py menuconfig` → ParcESP (main/Kconfig.projbuild). */
 
@@ -73,7 +78,24 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(app_session_create(&session_config, &application.session));
     const app_ui_callbacks_t ui_callbacks = app_session_ui_callbacks(application.session);
-    ESP_ERROR_CHECK(app_ui_create(application.ui, &ui_callbacks, &application.controller));
+    /* The screen controller's first render can fail transiently while everything else is
+     * starting (Wi-Fi, voice, camera). Retry briefly and never abort: a crash here loops the
+     * board back into Vibe Mode, while staying up keeps Iris reachable for diagnosis. */
+    esp_gsp_err_t ui_err = ESP_GSP_FAIL;
+    for (int attempt = 1; attempt <= UI_CREATE_ATTEMPTS; ++attempt) {
+        ui_err = app_ui_create(application.ui, &ui_callbacks, &application.controller);
+        if (ui_err == ESP_GSP_OK) {
+            break;
+        }
+        ESP_LOGE(TAG, "app_ui_create failed (0x%x), attempt %d/%d", (unsigned)ui_err, attempt,
+                 UI_CREATE_ATTEMPTS);
+        vTaskDelay(pdMS_TO_TICKS(UI_CREATE_RETRY_MS));
+    }
+    if (ui_err != ESP_GSP_OK) {
+        ESP_LOGE(TAG, "screen controller unavailable (0x%x); Iris and the session stay up",
+                 (unsigned)ui_err);
+        return;
+    }
     app_session_attach_ui(application.session, application.controller);
     /* GSP retains the callback context. Device UI/controller live until reboot;
      * teardown requires quiescing GSP before app_ui_destroy(), then closing UI. */

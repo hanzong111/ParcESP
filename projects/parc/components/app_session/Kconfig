@@ -1,0 +1,10 @@
+menu "ParcESP session"
+
+    config PARC_VOICE
+        bool "Enable the Agora voice channel"
+        default n
+        help
+            Join the station's Agora voice agent. Off: no voice connection is attempted
+            and the voice chip stays idle.
+
+endmenu
