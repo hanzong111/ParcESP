@@ -54,6 +54,22 @@ screens) with `PUT /api/v1/admin/products/{sku}/image`.
 | `VISION_MODE` | Labels still decode for real; inspection answers `MOCK_INSPECTION=pass\|fail` | `openai` + `OPENAI_API_KEY`, `VISION_MODEL=gpt-luna` (check the exact model ID) |
 | `VOICE_MODE` | Logs what the agent would say | `agora` + `AGORA_APP_ID`, `AGORA_CUSTOMER_ID/SECRET`, `PUBLIC_BASE_URL` |
 
+### Drive the real backend from the device simulator (live mode)
+
+```sh
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8010        # in backend/
+PARC_BACKEND_URL=http://127.0.0.1:8010 PARC_STATION_ID=sim1 \
+  python mosaico.py project sim --project projects/parc --interactive   # repo root
+```
+
+The screen then talks HTTP to the backend (same parser and state mapping as the
+device). There is no camera on a PC: the amber **SIM** sheet picks which label the
+"camera" sees (valid / unreadable / unknown / cancelled / duplicate; at stage 4 match /
+mismatch), fetched from the backend's QR generator. Inspection sends
+`PARC_SIM_BOX_PHOTO` (a JPEG path) or a grey photo; the verdict comes from the backend
+(`MOCK_INSPECTION`, or GPT-luna). Without `PARC_BACKEND_URL` the simulator uses its
+built-in fake backend. Needs `libcurl4-openssl-dev`.
+
 ### Turn on real image recognition (OpenAI)
 
 1. `cp backend/.env.example backend/.env` (once). `.env` is git-ignored: never commit it.

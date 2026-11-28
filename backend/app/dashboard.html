@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ParcESP live dashboard</title>
+<style>
+  :root { --ok:#137333; --bad:#b3261e; --warn:#8a5a00; --muted:#666; --line:#e3e3e3; }
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 20px; color: #1d1d1d; background: #fafafa; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin-bottom: 16px; }
+  .live { display:inline-block; width:8px; height:8px; border-radius:50%; background:#bbb; margin-right:6px; }
+  .live.on { background: var(--ok); }
+  .grid { display: grid; grid-template-columns: minmax(280px, 1fr) 2fr; gap: 16px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+  .stage { font-size: 18px; font-weight: 600; }
+  .alert { margin-top: 8px; padding: 8px; border-radius: 6px; background: #fdecea; color: var(--bad); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+  .tile b { display:block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--muted); font-size: 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  .completed { color: var(--ok); font-weight: 600; } .aborted { color: var(--bad); } .in_progress { color: var(--warn); }
+  .lines li.cur { font-weight: 600; } .lines li.done { color: var(--muted); text-decoration: line-through; }
+  .flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background: #fff6c2; } to { background: transparent; } }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>ParcESP live dashboard</h1>
+<div class="sub"><span id="dot" class="live"></span>Station <b>__STATION__</b> · <span id="conn">connecting…</span> · <a href="/report">photo report</a></div>
+
+<div class="grid">
+  <div class="card" id="station">
+    <h2>Station now</h2>
+    <div class="stage" id="stage">—</div>
+    <div id="meta" class="sub"></div>
+    <ol class="lines" id="lines"></ol>
+    <div id="insp"></div>
+    <div id="alert"></div>
+  </div>
+  <div>
+    <div class="card"><h2>Today</h2><div class="tiles" id="tiles"></div></div>
+    <div class="card" style="margin-top:16px"><h2>Recent parcels</h2>
+      <table><thead><tr><th>Order</th><th>Packer</th><th>Status</th><th>Attempts</th><th>Time</th><th>Ended</th></tr></thead>
+      <tbody id="history"></tbody></table></div>
+    <div class="card" style="margin-top:16px"><h2>Exceptions</h2><table><tbody id="exc"></tbody></table></div>
+  </div>
+</div>
+
+<script>
+const STATION = "__STATION__";
+const STAGES = {scan_label: "1 · Scan label", packing: "2 · Packing", inspection: "3 · Inspection failed — fix and retry",
+                final_scan: "4 · Seal and scan label"};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const time = (iso) => iso ? new Date(iso).toLocaleTimeString() : "—";
+let lastVersion = -1, lastHistory = "";
+
+function flash(el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+
+function renderState(s) {
+  $("stage").textContent = s.busy ? "3 · Inspecting…" : (STAGES[s.stage] || s.stage);
+  const order = s.order ? `Order <b>${esc(s.order.id)}</b> · ` : "";
+  $("meta").innerHTML = `${order}Packer <b>${esc(s.packer)}</b> · version ${s.version}`;
+  const p = s.packing || {index: 0};
+  $("lines").innerHTML = (s.lines || []).map((l, i) =>
+    `<li class="${i < p.index ? "done" : i === p.index && s.stage === "packing" ? "cur" : ""}">` +
+    `${l.qty} × ${esc(l.name)} <span class="sub">${esc(l.variant)}</span></li>`).join("");
+  const insp = s.inspection;
+  $("insp").innerHTML = insp ? `<div class="sub">Inspection #${insp.attempt}: <b class="${insp.verdict === "pass" ? "completed" : "aborted"}">${insp.verdict}</b>` +
+    ` (${Math.round(insp.confidence * 100)}%)${insp.overridden ? " · overridden" : ""}</div>` : "";
+  $("alert").innerHTML = s.alert ? `<div class="alert">${esc(s.alert.message)}</div>` :
+    (s.lastResult ? `<div class="sub">Last recorded: <b>${esc(s.lastResult.orderId)}</b> at ${time(s.lastResult.at)}</div>` : "");
+  if (s.version !== lastVersion) { flash($("station")); lastVersion = s.version; }
+}
+
+function connect() {
+  const ws = new WebSocket(location.origin.replace(/^http/, "ws") + `/api/v1/web/stations/${STATION}/events`);
+  ws.onopen = () => { $("dot").classList.add("on"); $("conn").textContent = "live"; };
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "state") renderState(m.state); };
+  ws.onclose = () => { $("dot").classList.remove("on"); $("conn").textContent = "reconnecting…"; setTimeout(connect, 1500); };
+}
+
+async function refreshStats() {
+  try {
+    const [d, h] = await Promise.all([fetch("/api/v1/web/dashboard").then(r => r.json()),
+                                      fetch("/api/v1/web/history?limit=15").then(r => r.json())]);
+    const pct = (v) => v == null ? "—" : Math.round(v * 100) + "%";
+    $("tiles").innerHTML = [
+      ["Completed", d.totals.completed], ["In progress", d.totals.inProgress], ["Aborted", d.totals.aborted],
+      ["First-pass", pct(d.firstPassRate)], ["Overrides", d.overrides],
+      ["Avg time", d.averageDurationSeconds == null ? "—" : Math.round(d.averageDurationSeconds) + " s"],
+    ].map(([k, v]) => `<div class="tile"><b>${v}</b><span>${k}</span></div>`).join("");
+    const rows = h.map((r) => `<tr><td>${esc(r.orderId)}</td><td>${esc(r.packer)}</td>` +
+      `<td class="${r.status}">${r.status}${r.overridden ? " (override)" : ""}</td><td>${r.attempts}</td>` +
+      `<td>${r.durationSeconds == null ? "—" : Math.round(r.durationSeconds) + " s"}</td><td>${time(r.endedAt)}</td></tr>`).join("");
+    if (rows !== lastHistory) { $("history").innerHTML = rows || `<tr><td colspan=6 class="sub">No parcels yet</td></tr>`; lastHistory = rows; }
+    $("exc").innerHTML = d.recentExceptions.map((x) =>
+      `<tr><td>${time(x.at)}</td><td>${esc(x.code)}</td><td>${esc(x.message)}</td></tr>`).join("") ||
+      `<tr><td class="sub">None</td></tr>`;
+  } catch (e) { /* server restarting; try again next tick */ }
+}
+
+connect();
+refreshStats();
+setInterval(refreshStats, 2000);
+</script>
+</body>
+</html>

@@ -36,6 +36,8 @@ class Settings(BaseSettings):
 
     # --- Misc ---
     supervisor_pin: str = "0000"
+    # Each stage-1 scan of the ORD-2000 label starts a fresh ORD-20xx order (app/demo_orders.py).
+    demo_rollover: bool = True
     default_packer: str = "Demo Packer"
     # Web station (Next.js dev server) origins allowed to call the API directly.
     cors_origins: list[str] = ["http://localhost:3000"]

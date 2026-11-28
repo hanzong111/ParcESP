@@ -75,6 +75,7 @@ typedef struct {
     uint8_t inspection_attempt;
     float inspection_confidence;       /**< 0..1 */
     char inspection_unexpected[APP_BACKEND_MESSAGE_MAX];  /**< Joined with ", "; "" none. */
+    char inspection_notes[APP_BACKEND_MESSAGE_MAX];       /**< Model's short note; "" none. */
 
     bool has_alert;
     char alert_code[APP_BACKEND_ID_MAX];       /**< e.g. "cancelled", "mismatch". */

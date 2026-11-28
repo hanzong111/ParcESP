@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.config import Settings
+from app.db import Database
 from app.main import create_app
 from app.voice import MockVoice, QueuedVoice
 
@@ -227,3 +228,130 @@ def test_web_events_push_state(env):
         pushed = ws.receive_json()
         assert pushed["state"]["stage"] == "packing"
         assert pushed["state"]["order"]["id"] == "ORD-1001"
+
+
+def test_create_order_then_pack_it(env):
+    client, _ = env()
+    body = {"id": "ord-2000", "lines": [{"sku": "MUG-RED", "qty": 1}, {"sku": "NB-A5", "qty": 2}]}
+    created = client.post("/api/v1/admin/orders", json=body)
+    assert created.status_code == 201 and created.json()["id"] == "ORD-2000"
+    assert client.post("/api/v1/admin/orders", json=body).status_code == 409          # duplicate
+    assert client.post("/api/v1/admin/orders", json={"id": "ORDR-2000", "lines": body["lines"]}).status_code == 422
+    assert client.post("/api/v1/admin/orders",
+                       json={"id": "ORD-2001", "lines": [{"sku": "NOPE", "qty": 1}]}).status_code == 409
+    state = scan(client, label("ORD-2000")).json()
+    assert state["order"]["id"] == "ORD-2000" and state["packing"]["total"] == 2
+    page = client.get("/dashboard?station=st1").text
+    assert 'const STATION = "st1"' in page and "/api/v1/web/stations/" in page
+
+
+def test_restart_keeps_worker_and_parcel(tmp_path):
+    def start():
+        settings = Settings(_env_file=None, data_dir=tmp_path, mock_inspection="fail")
+        return TestClient(create_app(settings, voice=QueuedVoice(MockVoice())))
+
+    client = start()
+    client.post(f"{S}/packer", json={"name": "Hanz"})
+    scan(client, label("ORD-1001"))
+    client.post(f"{S}/next")
+    inspect(client)                                   # fails (mock) -> stage inspection
+
+    client = start()                                  # backend restarted
+    state = client.get(f"{S}/state").json()
+    assert state["packer"] == "Hanz"
+    assert state["stage"] == "inspection" and state["order"]["id"] == "ORD-1001"
+    assert state["packing"]["index"] == 1
+    assert state["inspection"]["verdict"] == "fail" and state["inspection"]["attempt"] == 1
+
+    # changing the worker re-assigns the open parcel
+    client.post(f"{S}/packer", json={"name": "Aina"})
+    assert client.get("/api/v1/web/history").json()[0]["packer"] == "Aina"
+    # override still works on the restored inspection
+    assert client.post(f"{S}/override", json={"pin": "0000"}).json()["stage"] == "final_scan"
+
+
+def test_restart_closes_older_open_parcels(tmp_path):
+    settings = Settings(_env_file=None, data_dir=tmp_path)
+    db = Database(settings.data_dir)
+    db.load_seed(settings.seed_file)
+    old = db.start_session("st1", "ORD-1001", "packing", "x")
+    new = db.start_session("st1", "ORD-1002", "packing", "x")
+    client = TestClient(create_app(settings, voice=QueuedVoice(MockVoice())))
+    assert client.get(f"{S}/state").json()["order"]["id"] == "ORD-1002"
+    statuses = {r["sessionId"]: r["status"] for r in client.get("/api/v1/web/history").json()}
+    assert statuses == {old: "aborted", new: "in_progress"}
+
+
+def test_demo_reset(env):
+    client, _ = env()
+    scan(client, label("ORD-1001"))                       # something in progress before
+    result = client.post("/api/v1/admin/demo-reset").json()
+    assert result["demo_order"] == "ORD-2000" and result["packer"] == "Hanz"
+
+    for station in ("st1", "sim1"):
+        state = client.get(f"/api/v1/stations/{station}/state").json()
+        assert state["packer"] == "Hanz" and state["stage"] == "scan_label" and state["order"] is None
+
+    history = client.get("/api/v1/web/history").json()
+    assert {r["packer"] for r in history} == {"Aina", "Ben", "Chen"}     # Hanz has nothing yet
+    assert all(r["status"] in ("completed", "aborted") for r in history)
+    assert any(r["overridden"] for r in history)
+    dash = client.get("/api/v1/web/dashboard").json()
+    assert dash["totals"]["completed"] == 9 and dash["totals"]["aborted"] == 1
+    assert dash["totals"]["inProgress"] == 0
+    assert set(dash["exceptions"]) >= {"cancelled", "duplicate", "unknown_order", "mismatch",
+                                       "inspection_failed"}
+    times = sorted(r["startedAt"] for r in history)
+    assert times[0] < times[-1]                             # spread over the day
+
+    open_orders = [o["id"] for o in client.get("/api/v1/web/orders").json() if o["status"] == "open"]
+    assert max(open_orders) == "ORD-2000"                   # the sim's "valid label" picks it
+    state = scan_at(client, "sim1", label("ORD-2000")).json()
+    assert state["order"]["id"] == "ORD-2000" and state["packer"] == "Hanz"
+    assert client.get("/api/v1/web/history").json()[0]["packer"] == "Hanz"
+
+
+def scan_at(client, station, image):
+    return client.post(f"/api/v1/stations/{station}/label",
+                       files={"photo": ("label.jpg", image, "image/jpeg")})
+
+
+def test_every_accepted_tap_changes_version(env):
+    client, _ = env()
+    scan(client, label("ORD-1004"))                       # one line
+    v = client.get(f"{S}/state").json()["version"]
+    v_repeat = client.post(f"{S}/repeat").json()["version"]
+    v_next = client.post(f"{S}/next").json()["version"]   # last item -> done
+    v_noop = client.post(f"{S}/next").json()["version"]   # already done, still acknowledged
+    assert v < v_repeat < v_next < v_noop
+    open_orders = [o["id"] for o in client.get("/api/v1/web/orders").json() if o["status"] == "open"]
+    assert "ORD-1004" in open_orders
+
+
+def test_demo_label_rolls_over_to_new_orders(env):
+    client, _ = env()
+    client.post("/api/v1/admin/demo-reset")
+    open_orders = [o["id"] for o in client.get("/api/v1/web/orders").json() if o["status"] == "open"]
+    assert open_orders == ["ORD-2000"]                     # nothing else to pick by accident
+
+    def run_demo(expected):
+        state = scan_at(client, "sim1", label("ORD-2000")).json()
+        assert state["order"]["id"] == expected and state["packer"] == "Hanz"
+        for _ in state["lines"]:
+            client.post("/api/v1/stations/sim1/next")
+        client.post("/api/v1/stations/sim1/inspect", files=[("photos", ("p.jpg", blank(), "image/jpeg"))])
+        done = scan_at(client, "sim1", label("ORD-2000")).json()   # same label at stage 4
+        assert done["last_result"]["order_id"] == expected
+
+    run_demo("ORD-2000")
+    run_demo("ORD-2001")
+    run_demo("ORD-2002")
+    hanz = [r["orderId"] for r in client.get("/api/v1/web/history").json() if r["packer"] == "Hanz"]
+    assert hanz == ["ORD-2002", "ORD-2001", "ORD-2000"]
+
+    # a real (non-demo) order still has to match its own label
+    client.post("/api/v1/admin/orders", json={"id": "ORD-3000", "lines": [{"sku": "NB-A5", "qty": 1}]})
+    scan_at(client, "sim1", label("ORD-3000"))
+    client.post("/api/v1/stations/sim1/next")
+    client.post("/api/v1/stations/sim1/inspect", files=[("photos", ("p.jpg", blank(), "image/jpeg"))])
+    assert scan_at(client, "sim1", label("ORD-2000")).json()["alert"]["code"] == "mismatch"

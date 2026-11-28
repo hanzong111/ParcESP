@@ -11,17 +11,19 @@ import io
 import json
 import logging
 import time
+from pathlib import Path as FilePath
 from typing import Annotated
 
 import segno
 from fastapi import FastAPI, File, HTTPException, Path, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .config import Settings
 from .db import Database
-from .vision import VisionClient, make_vision, product_image_jpeg
+from .demo import reset_demo
+from .vision import ORDER_ID_RE, VisionClient, make_vision, product_image_jpeg
 from .voice import QueuedVoice, make_voice
 from .web import make_router
 from .workflow import MAX_PHOTO_BYTES, Stations, WorkflowError
@@ -38,6 +40,16 @@ class OverrideRequest(BaseModel):
 
 class PackerRequest(BaseModel):
     name: str
+
+
+class NewOrderLine(BaseModel):
+    sku: str
+    qty: int = Field(gt=0, le=99)
+
+
+class NewOrderRequest(BaseModel):
+    id: str
+    lines: list[NewOrderLine] = Field(min_length=1, max_length=8)
 
 
 async def read_photo(upload: UploadFile) -> bytes:
@@ -163,9 +175,30 @@ def create_app(settings: Settings | None = None, vision: VisionClient | None = N
     def reseed() -> dict:
         """Reset orders and history to backend/seed/demo.json (keeps product images)."""
         db.load_seed(settings.seed_file)
-        for station_id in list(stations._stations):  # noqa: SLF001 - demo reset
-            stations._stations.pop(station_id)       # noqa: SLF001
+        stations.clear()
         return {"orders": db.order_ids()}
+
+    @app.post("/api/v1/admin/demo-reset")
+    def demo_reset() -> dict:
+        """Presentation start point: mock history for other workers + one open real task
+        (ORD-2000) for Hanz on st1/sim1. See app/demo.py."""
+        result = reset_demo(db, settings)
+        stations.clear()
+        return result
+
+    @app.post("/api/v1/admin/orders", status_code=201)
+    def create_order(body: NewOrderRequest) -> dict:
+        """Add a demo order (open). IDs must look like ORD-<digits> so labels can be read."""
+        order_id = body.id.strip().upper()
+        if not ORDER_ID_RE.match(order_id):
+            raise HTTPException(422, "order IDs look like ORD-2000 (ORD- then 3-10 digits)")
+        try:
+            db.add_order(order_id, [(l.sku, l.qty) for l in body.lines])
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        order = db.order(order_id)
+        return {"id": order.id, "status": order.status,
+                "lines": [{"sku": l.sku, "name": l.product.name, "qty": l.qty} for l in order.lines]}
 
     @app.put("/api/v1/admin/products/{sku}/image")
     async def put_product_image(sku: Sku, photo: UploadFile = File(...)) -> dict:
@@ -180,9 +213,10 @@ def create_app(settings: Settings | None = None, vision: VisionClient | None = N
 
     @app.get("/api/v1/orders/{order_id}/label.png")
     def order_label(order_id: str) -> Response:
-        """Printable demo shipping label: a QR code holding just the order ID."""
-        if not db.order(order_id):
-            raise HTTPException(404, "unknown order")
+        """Printable demo shipping label: a QR code holding just the order ID. Any well-formed
+        ID works (also unknown ones), so demos can show the "unknown order" alert."""
+        if not ORDER_ID_RE.match(order_id):
+            raise HTTPException(422, "order IDs look like ORD-1001")
         out = io.BytesIO()
         segno.make(order_id, error="m").save(out, kind="png", scale=10, border=4)
         return Response(out.getvalue(), media_type="image/png")
@@ -195,11 +229,19 @@ def create_app(settings: Settings | None = None, vision: VisionClient | None = N
             raise HTTPException(404, "unknown photo")
         return FileResponse(settings.data_dir / relative, media_type="image/jpeg")
 
+    @app.get("/dashboard", response_class=HTMLResponse)
+    def live_dashboard(station: str = Query("sim1", pattern=r"^[A-Za-z0-9_-]{1,32}$")) -> str:
+        """Live view: station state over the WebSocket, stats and history polled every 2 s."""
+        return (DASHBOARD_HTML_PATH.read_text()).replace("__STATION__", station)
+
     @app.get("/report", response_class=HTMLResponse)
     def report() -> str:
         return render_report(db.report_rows())
 
     return app
+
+
+DASHBOARD_HTML_PATH = FilePath(__file__).with_name("dashboard.html")
 
 
 def _ts(value: float | None) -> str:
@@ -223,6 +265,7 @@ def render_report(rows: list[dict]) -> str:
         body.append(
             "<tr>"
             f"<td>{row['id']}</td><td>{html.escape(row['station_id'])}</td>"
+            f"<td>{html.escape(row['packer'])}</td>"
             f"<td>{html.escape(row['order_id'])}</td>"
             f"<td class='{html.escape(row['status'])}'>{html.escape(row['status'])}</td>"
             f"<td>{html.escape(row['stage'])}</td>"
@@ -230,7 +273,7 @@ def render_report(rows: list[dict]) -> str:
             f"<td>{'<br>'.join(html.escape(a) for a in attempts) or '—'}"
             f"{'<br><em>' + html.escape(row['note']) + '</em>' if row['note'] else ''}</td>"
             f"<td class='photos'>{photos}</td></tr>")
-    rows_html = "".join(body) or "<tr><td colspan=8>No parcels yet.</td></tr>"
+    rows_html = "".join(body) or "<tr><td colspan=9>No parcels yet.</td></tr>"
     return f"""<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="10"><title>ParcESP report</title>
@@ -240,7 +283,7 @@ table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid #ddd
 .completed{{color:#137333;font-weight:600}} .aborted{{color:#b3261e}} .in_progress{{color:#8a5a00}}
 .photos img{{height:64px;margin:0 4px 4px 0;border-radius:4px}}
 </style></head><body><h1>ParcESP packing report</h1>
-<table><tr><th>#</th><th>Station</th><th>Order</th><th>Status</th><th>Stage</th>
+<table><tr><th>#</th><th>Station</th><th>Packer</th><th>Order</th><th>Status</th><th>Stage</th>
 <th>Started / ended</th><th>Inspections</th><th>Photos</th></tr>{rows_html}</table>
 </body></html>"""
 

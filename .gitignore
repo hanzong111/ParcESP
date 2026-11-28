@@ -16,3 +16,7 @@
 
 # Optional developer checkout retained locally after Registry migration.
 /submodule/raylib-lite-engine/
+
+# Editor swap files (may hold copies of secrets like backend/.env)
+*.swp
+*.swo

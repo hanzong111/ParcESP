@@ -5,8 +5,8 @@ per call: `APP_CAMERA_SHOT_LABEL` (shipping label, stages 1/4) or
 `APP_CAMERA_SHOT_PARCEL` (open box, stage 3). Aim for ~1280 px longest side, ≤ 1 MB.
 Not thread-safe; one owner task; release each photo before the next capture.
 
-**Stub today:** every capture returns the built-in `test_images/label_ord1001.jpg` (a QR
-label for demo order `ORD-1001`). With the backend in mock mode this walks the whole flow:
+**Stub today:** every capture returns the built-in `test_images/label_ord2000.jpg` (a QR
+label for demo order `ORD-2000`). With the backend in mock mode this walks the whole flow:
 scan → pack → inspect (mock passes) → final scan → recorded.
 
 ## TODO (owner)

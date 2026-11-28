@@ -4,7 +4,7 @@
 /*
  * app_session — device glue, owned by the BACKEND part. The only component that knows
  * the UI, the backend client, the camera and Agora:
- *   UI action -> camera photo / backend call -> backend state -> app_ui_show()
+ *   screen request -> camera photo / backend call -> backend state -> app_ui_station_set_state()
  *   backend voice params -> app_agora_join()   (one long-lived channel per station)
  * All work happens on one worker task fed by a queue; see ../README.md.
  */

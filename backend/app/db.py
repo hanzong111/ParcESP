@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS inspections (
     overridden INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS stations (        -- per-station settings that survive restarts
+    station_id TEXT PRIMARY KEY,
+    packer TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS alerts (          -- exceptions: cancelled, duplicate, mismatch, ...
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     station_id TEXT NOT NULL,
@@ -101,6 +105,15 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after a database was created (no data loss)."""
+        columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(packing_sessions)")}
+        if "item_index" not in columns:
+            with self._conn:
+                self._conn.execute(
+                    "ALTER TABLE packing_sessions ADD COLUMN item_index INTEGER NOT NULL DEFAULT 0")
 
     # ---- helpers ----
     def _query(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
@@ -160,11 +173,37 @@ class Database:
     def orders(self) -> list[Order]:
         return [self.order(i) for i in self.order_ids()]
 
+    def add_order(self, order_id: str, lines: list[tuple[str, int]], status: str = "open") -> None:
+        """Create an order. Raises ValueError for a duplicate ID or unknown SKU."""
+        with self._lock, self._conn:
+            c = self._conn
+            if c.execute("SELECT 1 FROM orders WHERE id = ?", (order_id,)).fetchone():
+                raise ValueError(f"order {order_id} already exists")
+            for sku, _ in lines:
+                if not c.execute("SELECT 1 FROM products WHERE sku = ?", (sku,)).fetchone():
+                    raise ValueError(f"unknown sku {sku}")
+            c.execute("INSERT INTO orders (id, status) VALUES (?, ?)", (order_id, status))
+            for pos, (sku, qty) in enumerate(lines):
+                c.execute("INSERT INTO order_lines VALUES (?, ?, ?, ?)", (order_id, pos, sku, qty))
+
     def order_ids(self) -> list[str]:
         return [r["id"] for r in self._query("SELECT id FROM orders ORDER BY id")]
 
     def set_order_status(self, order_id: str, status: str) -> None:
         self._write("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
+
+    def has_any_session(self, order_id: str) -> bool:
+        return bool(self._query("SELECT 1 FROM packing_sessions WHERE order_id = ? LIMIT 1", (order_id,)))
+
+    def delete_unused_orders(self, order_ids: list[str]) -> None:
+        """Remove orders that have no parcels (demo cleanup)."""
+        with self._lock, self._conn:
+            for order_id in order_ids:
+                if self._conn.execute("SELECT 1 FROM packing_sessions WHERE order_id = ?",
+                                      (order_id,)).fetchone():
+                    continue
+                self._conn.execute("DELETE FROM order_lines WHERE order_id = ?", (order_id,))
+                self._conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
 
     def has_completed_session(self, order_id: str) -> bool:
         return bool(self._query(
@@ -175,6 +214,31 @@ class Database:
         return self._write(
             "INSERT INTO packing_sessions (station_id, order_id, packer, stage, status, started_at) "
             "VALUES (?, ?, ?, ?, 'in_progress', ?)", (station_id, order_id, packer, stage, time.time()))
+
+    def set_session_item(self, session_id: int, item_index: int) -> None:
+        self._write("UPDATE packing_sessions SET item_index = ? WHERE id = ?", (item_index, session_id))
+
+    def set_session_packer(self, session_id: int, packer: str) -> None:
+        self._write("UPDATE packing_sessions SET packer = ? WHERE id = ?", (packer, session_id))
+
+    def open_sessions(self, station_id: str) -> list[dict]:
+        """In-progress sessions of a station, newest first (restored after a restart)."""
+        return [dict(r) for r in self._query(
+            "SELECT * FROM packing_sessions WHERE station_id = ? AND status = 'in_progress' "
+            "ORDER BY started_at DESC", (station_id,))]
+
+    def inspections_of(self, session_id: int) -> list[dict]:
+        return [dict(r) for r in self._query(
+            "SELECT * FROM inspections WHERE session_id = ? ORDER BY attempt", (session_id,))]
+
+    def station_packer(self, station_id: str) -> str | None:
+        rows = self._query("SELECT packer FROM stations WHERE station_id = ?", (station_id,))
+        return rows[0]["packer"] if rows else None
+
+    def set_station_packer(self, station_id: str, packer: str) -> None:
+        self._write("INSERT INTO stations (station_id, packer) VALUES (?, ?) "
+                    "ON CONFLICT(station_id) DO UPDATE SET packer = excluded.packer",
+                    (station_id, packer))
 
     def set_session_stage(self, session_id: int, stage: str) -> None:
         self._write("UPDATE packing_sessions SET stage = ? WHERE id = ?", (stage, session_id))
@@ -215,6 +279,29 @@ class Database:
     def alerts(self, since: float = 0.0) -> list[dict]:
         return [dict(r) for r in self._query(
             "SELECT * FROM alerts WHERE created_at >= ? ORDER BY created_at DESC", (since,))]
+
+    # ---- demo helpers ----
+    def last_ids(self) -> dict[str, int]:
+        """Highest row id per table, to find rows created after this point."""
+        out = {}
+        for table in ("packing_sessions", "photos", "inspections", "alerts"):
+            out[table] = self._query(f"SELECT COALESCE(MAX(id), 0) AS m FROM {table}")[0]["m"]
+        return out
+
+    def retime_since(self, mark: dict[str, int], start: float, end: float) -> None:
+        """Move rows created after `mark` into [start, end] (keeps their order)."""
+        with self._lock, self._conn:
+            c = self._conn
+            c.execute("UPDATE packing_sessions SET started_at = ?, "
+                      "ended_at = CASE WHEN ended_at IS NULL THEN NULL ELSE ? END WHERE id > ?",
+                      (start, end, mark["packing_sessions"]))
+            for table, column in (("photos", "taken_at"), ("inspections", "created_at"),
+                                  ("alerts", "created_at")):
+                ids = [r["id"] for r in c.execute(
+                    f"SELECT id FROM {table} WHERE id > ? ORDER BY id", (mark[table],))]
+                for i, row_id in enumerate(ids):
+                    when = start + (end - start) * (i + 1) / (len(ids) + 1)
+                    c.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (when, row_id))
 
     # ---- report ----
     def report_rows(self, limit: int = 200) -> list[dict]:

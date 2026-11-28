@@ -11,6 +11,7 @@ tool calls go through the same methods, so screen and voice can never disagree.
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
 from dataclasses import dataclass
@@ -18,7 +19,8 @@ from enum import Enum
 
 from .config import Settings
 from .db import Database, Order
-from .vision import InspectionResult, VisionClient
+from .demo_orders import DEMO_LABEL, is_demo_order, order_for_demo_scan
+from .vision import InspectionResult, LineCheck, VisionClient
 from .voice import VoiceAgent
 
 MAX_PHOTO_BYTES = 2 * 1024 * 1024
@@ -81,7 +83,9 @@ class Station:
         self.id = station_id
         self._db, self._vision, self._voice, self._settings = db, vision, voice, settings
         self._lock = threading.Lock()
-        self.version = 0
+        # Seconds since 1970: keeps versions increasing across backend restarts, so a screen
+        # never mistakes a restarted station's state for one it already showed (fits uint32).
+        self.version = int(time.time())
         self.stage = Stage.SCAN_LABEL
         self.busy = False
         self.session_id: int | None = None
@@ -93,7 +97,38 @@ class Station:
         self.overridden = False
         self.alert: Alert | None = None
         self.last_result: dict | None = None
-        self.packer = settings.default_packer
+        self.packer = db.station_packer(station_id) or settings.default_packer
+        self._restore()
+
+    def _restore(self) -> None:
+        """Pick up this station's in-progress parcel after a backend restart. Older
+        in-progress sessions (left by earlier restarts) are closed as aborted."""
+        sessions = self._db.open_sessions(self.id)
+        current = sessions[0] if sessions else None
+        order = self._db.order(current["order_id"]) if current else None
+        if current and order and order.status == "open":
+            self.session_id = current["id"]
+            self.order = order
+            try:
+                self.stage = Stage(current["stage"])
+            except ValueError:
+                self.stage = Stage.PACKING
+            self.item_index = min(current["item_index"], len(order.lines))
+            inspections = self._db.inspections_of(self.session_id)
+            if inspections:
+                last = inspections[-1]
+                raw = json.loads(last["result_json"])
+                self.inspection = InspectionResult(
+                    raw["verdict"], raw["confidence"],
+                    [LineCheck(**line) for line in raw["lines"]], raw["unexpected"], raw["notes"])
+                self.inspection_id = last["id"]
+                self.overridden = bool(last["overridden"])
+                self.attempt = len(inspections)
+            stale = sessions[1:]
+        else:
+            stale = sessions
+        for session in stale:
+            self._db.end_session(session["id"], "aborted", "left open by a backend restart")
 
     # ---------- helpers (call with lock held) ----------
     def _changed(self, alert: Alert | None = None) -> None:
@@ -155,7 +190,10 @@ class Station:
 
     def _identify(self, image: bytes) -> None:
         photo_id, _ = self._save_photo(image, "label")
-        order, alert = self._blocking_order_problem(self._vision.read_label(image))
+        order_id = self._vision.read_label(image)
+        if order_id == DEMO_LABEL and self._settings.demo_rollover:
+            order_id = order_for_demo_scan(self._db).id     # fresh ORD-20xx every run
+        order, alert = self._blocking_order_problem(order_id)
         if alert:
             self._changed(alert)
             self._voice.say(self.id, alert.message)
@@ -174,6 +212,9 @@ class Station:
     def _final_check(self, image: bytes) -> None:
         self._save_photo(image, "final_label")
         order_id = self._vision.read_label(image)
+        if (order_id == DEMO_LABEL and self._settings.demo_rollover
+                and is_demo_order(self.order.id)):
+            order_id = self.order.id                        # the demo label fits any demo order
         if order_id is not None and order_id != self.order.id:
             alert = Alert("mismatch", f"Label says {order_id}, but this box is {self.order.id}.")
         else:
@@ -198,7 +239,10 @@ class Station:
             self._require(Stage.PACKING)
             if self.item_index < len(self.order.lines):
                 self.item_index += 1
-                self._changed()
+                self._db.set_session_item(self.session_id, self.item_index)
+            # Every accepted action is a new state version, even when nothing moved:
+            # screens clear their "working" state only when the version changes.
+            self._changed()
             sentence = self._current_sentence()
             self._voice.say(self.id, sentence)
             return sentence
@@ -206,6 +250,7 @@ class Station:
     def repeat_item(self) -> str:
         with self._lock:
             self._require(Stage.PACKING)
+            self._changed()   # acknowledge the tap (see next_item)
             sentence = self._current_sentence()
             self._voice.say(self.id, sentence)
             return sentence
@@ -257,6 +302,7 @@ class Station:
                 self._changed()
                 self._voice.say(self.id, "Inspection passed. Seal the box and scan the label.")
             else:
+                self._db.set_session_stage(session_id, Stage.INSPECTION.value)
                 sentence = inspection_sentence(result, order)
                 self._changed(Alert("inspection_failed", sentence))
                 self._voice.say(self.id, sentence)
@@ -280,6 +326,9 @@ class Station:
     def set_packer(self, name: str) -> None:
         with self._lock:
             self.packer = name.strip()[:64] or self._settings.default_packer
+            self._db.set_station_packer(self.id, self.packer)
+            if self.session_id is not None:   # the person at the station now owns this parcel
+                self._db.set_session_packer(self.session_id, self.packer)
             self._changed()
 
     # ---------- abort ----------
@@ -333,6 +382,11 @@ class Stations:
         self._args = (db, vision, voice, settings)
         self._stations: dict[str, Station] = {}
         self._lock = threading.Lock()
+
+    def clear(self) -> None:
+        """Forget all in-memory stations (they reload from the database on next use)."""
+        with self._lock:
+            self._stations.clear()
 
     def get(self, station_id: str) -> Station:
         with self._lock:

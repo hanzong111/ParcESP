@@ -6,30 +6,53 @@ enum value at the end, new endpoint) is safe; renaming or removing breaks someon
 
 ## app_ui (frontend)
 
-Header: [`projects/parc/components/app_ui/include/app_ui.h`](../../projects/parc/components/app_ui/include/app_ui.h)
+Headers: [`app_ui.h`](../../projects/parc/components/app_ui/include/app_ui.h) (voice status)
+and [`app_ui_station.h`](../../projects/parc/components/app_ui/include/app_ui_station.h)
+(packing-station screen). `app_ui_sim.h` is simulator-only; firmware must not call it.
+
+### Voice status (unchanged)
 
 | Direction | API | Thread rule |
 | --- | --- | --- |
-| UI → app_session | `on_action(SCAN_LABEL / NEXT / REPEAT / INSPECT / ABORT, ctx)` | GSP render task; must not block |
-| UI → app_session | `on_override(pin, ctx)` (digits) | GSP render task; must not block |
-| app_session → UI | `app_ui_show(handle, &view)` on every state change | Any task; strings copied |
+| UI → app_session | `on_action(APP_UI_ACTION_TALK_START / _STOP, ctx)` | Render task; must not block |
+| app_session → UI | `app_ui_set_status(handle, app_ui_status_t)` | Any task |
+| app_session → UI | `app_ui_set_message(handle, utf8 or NULL)` | Any task; string copied |
 
-`app_ui_view_t` is everything the packing screen shows, per stage:
+Statuses `IDLE`, `CONNECTING`, `LISTENING`, `SPEAKING`, `ERROR` drive the voice chip in the
+screen header; tapping the chip sends TALK_START / TALK_STOP. The message is a toast.
 
-| `view.stage` | Show |
+### Packing-station screen
+
+The screen draws the backend's station state and turns taps into requests. It runs no
+packing rules and never invents a result (stages, verdicts and alerts come from the
+backend). Without a state it shows "Connecting".
+
+| Direction | API | Notes |
+| --- | --- | --- |
+| app_session → UI | `app_ui_station_set_handler(h, cb, ctx)` | Once, after `app_ui_create`. Separate from `on_action`, so TALK handling is untouched |
+| app_session → UI | `app_ui_station_set_state(h, &state)` | After every `GET /state` (≈1/s, skip if `version` unchanged) and after every action's response. Any task |
+| UI → app_session | `cb(APP_UI_REQ_*, ctx)` | Render task; must not block (post to the session queue) |
+| app_session → UI | `app_ui_station_request_failed(h, req, message)` | Network error, `409 busy / wrong_stage`, bad photo. Shown as a toast; the screen leaves "working" |
+| app_session → UI | `app_ui_station_read_pin(h, out)` | The PIN for `APP_UI_REQ_OVERRIDE` |
+
+| Request | app_session does |
 | --- | --- |
-| `SCAN_LABEL` | "Scan a shipping label" button; `last_order_id` result after a parcel |
-| `PACKING` | Current pick: `item_name`, `item_variant`, `item_qty`, product picture for `item_sku`, progress `item_index`/`item_total`; Next / Repeat; Inspect when `packing_done` |
-| `INSPECTION` | Failed inspection: `units_verified`/`units_required`, `inspection_problem`; Inspect again; supervisor PIN |
-| `FINAL_SCAN` | "Seal the box and scan the label" button |
-| `OFFLINE` | Backend unreachable |
+| `APP_UI_REQ_CAPTURE_LABEL` | Take a label photo → `POST /stations/{id}/label` (stage 1 and stage 4) |
+| `APP_UI_REQ_NEXT` / `_REPEAT` | `POST /next` / `POST /repeat` |
+| `APP_UI_REQ_INSPECT` | Take 1–3 box photos → `POST /inspect` (blocks until the verdict) |
+| `APP_UI_REQ_OVERRIDE` | `POST /override {"pin": read_pin()}` |
+| `APP_UI_REQ_ABORT` | `POST /abort` |
 
-Always: `alert_code`/`alert_message` banner when non-empty (cancelled, duplicate, mismatch,
-inspection_failed, wrong_pin, device), `busy` spinner, `voice` indicator, `order_id`.
+`app_ui_station_t` mirrors the state JSON (below): `stage` and `alert.code` map with
+`app_ui_stage_from_name()` / `app_ui_alert_from_code()`; `inspection.confidence` (0..1)
+→ `confidence_pct`; `inspection.unexpected[0]` → `unexpected`; `last_result` →
+`has_last_result`, `last_order_id`, `last_overridden`. Up to 8 lines are kept (the screen
+lists 4) and strings are truncated to the struct sizes.
 
-Legacy `TALK_START`/`TALK_STOP` and `app_ui_set_status`/`set_message` remain for the
-template; `app_session` maps `TALK_START` to "the obvious next action" so the template's
-single button can walk the whole flow.
+Screen-only behaviour (no backend calls): the order overview after a new order ("Start
+packing" just dismisses it), the QA-passed screen before sealing, the PIN pad, and the
+stage-5 summary built from the last state of the order (lines, seen counts, attempts,
+time). A failed inspection with matching counts is shown as "Not sure · manual review".
 
 ## app_agora (agora)
 

@@ -50,6 +50,8 @@ static void parse_inspection(const cJSON *insp, app_backend_state_t *s)
     s->inspection_overridden = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(insp, "overridden"));
     s->inspection_attempt = (uint8_t)num(cJSON_GetObjectItemCaseSensitive(insp, "attempt"), 0);
     s->inspection_confidence = (float)num(cJSON_GetObjectItemCaseSensitive(insp, "confidence"), 0);
+    copy_str(s->inspection_notes, sizeof(s->inspection_notes),
+             cJSON_GetObjectItemCaseSensitive(insp, "notes"));
 
     const cJSON *checks = cJSON_GetObjectItemCaseSensitive(insp, "lines");
     const cJSON *check;

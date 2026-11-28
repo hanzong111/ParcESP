@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /*
- * STUB: returns a built-in photo of the QR label for demo order ORD-1001 for every shot,
+ * STUB: returns a built-in photo of the QR label for demo order ORD-2000 for every shot,
  * so the full flow runs against the backend before the real camera code exists
  * (mock vision passes any inspection photo).
  * TODO(camera owner): capture with mosaico_module_camera (esp-mosaico-bsp, UYVY) and
@@ -15,8 +15,8 @@
 
 static const char *TAG = "app_camera";
 
-extern const uint8_t test_label_start[] asm("_binary_label_ord1001_jpg_start");
-extern const uint8_t test_label_end[] asm("_binary_label_ord1001_jpg_end");
+extern const uint8_t test_label_start[] asm("_binary_label_ord2000_jpg_start");
+extern const uint8_t test_label_end[] asm("_binary_label_ord2000_jpg_end");
 
 struct app_camera {
     bool photo_out;
@@ -31,7 +31,7 @@ esp_err_t app_camera_create(app_camera_handle_t *out_handle)
     if (!*out_handle) {
         return ESP_ERR_NO_MEM;
     }
-    ESP_LOGW(TAG, "STUB camera: every photo is the built-in ORD-1001 label");
+    ESP_LOGW(TAG, "STUB camera: every photo is the built-in ORD-2000 label");
     return ESP_OK;
 }
 
