@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ParcESP dashboard</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #6b7280; --line: #e5e7eb;
+    --ok: #15803d; --ok-bg: #dcfce7; --bad: #b91c1c; --bad-bg: #fee2e2;
+    --warn: #a16207; --warn-bg: #fef3c7; --idle: #9ca3af; --accent: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #181b22; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a;
+      --ok: #4ade80; --ok-bg: #14301f; --bad: #f87171; --bad-bg: #3a1717;
+      --warn: #fbbf24; --warn-bg: #3a2c0d; --idle: #4b5563; --accent: #60a5fa;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 18px 24px 4px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 20px; }
+  header .meta { color: var(--muted); font-size: 12px; }
+  main { padding: 12px 24px 40px; display: grid; gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .kpi .v { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--muted); font-size: 12px; }
+  .kpi.bad .v { color: var(--bad); } .kpi.ok .v { color: var(--ok); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  tbody tr.click { cursor: pointer; } tbody tr.click:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  tr.flagged td:first-child { box-shadow: inset 3px 0 var(--bad); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+  .completed { background: var(--ok-bg); color: var(--ok); }
+  .aborted { background: var(--bad-bg); color: var(--bad); }
+  .in_progress { background: var(--warn-bg); color: var(--warn); }
+  .dots { display: inline-flex; gap: 4px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--idle); opacity: .45; }
+  .dot.on { background: var(--ok); opacity: 1; }
+  .dot.miss { background: var(--bad); opacity: 1; }
+  .thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; display: block; background: var(--line); }
+  .muted { color: var(--muted); }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .toolbar h2 { margin: 0 auto 0 0; }
+  input, select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+                  border-radius: 6px; padding: 5px 8px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .error { background: var(--bad-bg); color: var(--bad); border-radius: 8px; padding: 10px 14px; display: none; }
+  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; min-width: 80px; }
+  .bar i { display: block; height: 100%; background: var(--ok); }
+  /* drawer */
+  .scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .35); display: none; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100%); background: var(--card);
+            border-left: 1px solid var(--line); overflow-y: auto; padding: 18px 20px 40px;
+            transform: translateX(100%); transition: transform .2s ease-out; }
+  .open .scrim { display: block; } .open .drawer { transform: none; }
+  .drawer h3 { margin: 0; font-size: 18px; }
+  .close { float: right; background: none; border: 0; color: var(--muted); font-size: 22px; cursor: pointer; }
+  .cps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 14px 0; }
+  .cp { border-radius: 8px; padding: 8px; font-size: 12px; text-align: center; background: var(--bg); color: var(--muted); }
+  .cp.on { background: var(--ok-bg); color: var(--ok); } .cp.miss { background: var(--bad-bg); color: var(--bad); }
+  .cp b { display: block; font-size: 16px; }
+  .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .photos a { display: block; position: relative; }
+  .photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: var(--line); }
+  .photos span { position: absolute; left: 6px; bottom: 6px; background: rgb(0 0 0 / .6); color: #fff;
+                 font-size: 11px; padding: 1px 6px; border-radius: 4px; }
+  .log { list-style: none; padding: 0; margin: 0; border-left: 2px solid var(--line); }
+  .log li { position: relative; padding: 4px 0 10px 16px; }
+  .log li::before { content: ""; position: absolute; left: -6px; top: 9px; width: 10px; height: 10px;
+                    border-radius: 50%; background: var(--idle); }
+  .log li.photo::before { background: var(--accent); }
+  .log li.pass::before, .log li.completed::before { background: var(--ok); }
+  .log li.fail::before, .log li.alert::before, .log li.aborted::before { background: var(--bad); }
+  .log time { color: var(--muted); font-size: 12px; margin-right: 6px; font-variant-numeric: tabular-nums; }
+  .log .detail { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .log img { height: 56px; border-radius: 6px; margin-top: 4px; display: block; }
+  section h4 { margin: 18px 0 8px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ParcESP packing dashboard</h1>
+  <span class="meta" id="meta">loading…</span>
+</header>
+<main>
+  <div class="error" id="error"></div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Workers — every completed task must have all checkpoints</h2>
+      <table>
+        <thead><tr><th>Worker</th><th>Tasks</th><th>Completed</th><th>Fully verified</th><th></th><th>Flagged</th><th>Overrides</th><th>Avg time</th></tr></thead>
+        <tbody id="workers"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Blocked scans (no task opened)</h2>
+      <table>
+        <thead><tr><th></th><th>When</th><th>Station</th><th>Order</th><th>Reason</th></tr></thead>
+        <tbody id="blocked"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar">
+      <h2>Tasks</h2>
+      <input id="q" type="search" placeholder="Search order, worker, station">
+      <select id="filter">
+        <option value="all">All</option>
+        <option value="flagged">Missing checkpoint</option>
+        <option value="completed">Completed</option>
+        <option value="in_progress">In progress</option>
+        <option value="aborted">Aborted</option>
+      </select>
+    </div>
+    <table>
+      <thead><tr><th>#</th><th></th><th>Order</th><th>Worker</th><th>Station</th><th>Status</th><th>Checkpoints</th><th>Photos</th><th>Inspections</th><th>Started</th><th>Duration</th></tr></thead>
+      <tbody id="tasks"></tbody>
+    </table>
+    <div class="legend" id="legend"></div>
+  </div>
+</main>
+
+<div id="panel">
+  <div class="scrim" onclick="closeTask()"></div>
+  <aside class="drawer" id="drawer"></aside>
+</div>
+
+<script>
+const REFRESH_MS = 5000;
+let data = null, openId = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const time = (t) => t ? new Date(t * 1000).toLocaleTimeString() : "—";
+const dateTime = (t) => t ? new Date(t * 1000).toLocaleString() : "—";
+const dur = (s) => s == null ? "—" : s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} m ${Math.round(s % 60)} s`;
+const pct = (a, b) => b ? Math.round(100 * a / b) : null;
+
+function dotClass(task, key) {
+  if (task.checkpoints[key]) return "on";
+  return task.status === "completed" ? "miss" : "";
+}
+
+function render() {
+  const t = data.totals;
+  const vp = pct(t.verified, t.completed);
+  $("kpis").innerHTML = [
+    ["Tasks", t.tasks], ["Completed", t.completed, "ok"], ["In progress", t.inProgress],
+    ["Fully verified", vp == null ? "—" : `${vp}%`, vp === 100 ? "ok" : vp == null ? "" : "bad"],
+    ["Missing checkpoint", t.flagged, t.flagged ? "bad" : ""],
+    ["Photos saved", t.photos], ["Blocked scans", t.blocked, t.blocked ? "bad" : ""],
+  ].map(([l, v, c]) => `<div class="card kpi ${c || ""}"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+
+  $("workers").innerHTML = data.workers.map((w) => {
+    const p = pct(w.verified, w.completed);
+    return `<tr><td><b>${esc(w.packer)}</b></td><td>${w.tasks}</td><td>${w.completed}</td>
+      <td>${w.verified}/${w.completed}</td>
+      <td><div class="bar"><i style="width:${p ?? 0}%"></i></div></td>
+      <td>${w.flagged ? `<span class="pill aborted">${w.flagged}</span>` : "0"}</td>
+      <td>${w.overrides}</td><td>${dur(w.avgSeconds)}</td></tr>`;
+  }).join("") || `<tr><td colspan="8" class="muted">No tasks yet.</td></tr>`;
+
+  $("blocked").innerHTML = data.blocked.map((a) => `<tr>
+      <td>${a.photo ? `<a href="/photos/${a.photo}" target="_blank"><img class="thumb" src="/photos/${a.photo}" loading="lazy"></a>` : ""}</td>
+      <td>${dateTime(a.at)}</td><td>${esc(a.station)}</td><td>${esc(a.order || "—")}</td>
+      <td><span class="pill aborted">${esc(a.code)}</span> <span class="muted">${esc(a.message)}</span></td></tr>`
+  ).join("") || `<tr><td colspan="5" class="muted">None.</td></tr>`;
+
+  const q = $("q").value.trim().toLowerCase(), f = $("filter").value;
+  const rows = data.tasks.filter((x) =>
+    (f === "all" || (f === "flagged" ? x.flagged : x.status === f)) &&
+    (!q || `${x.order} ${x.packer} ${x.station}`.toLowerCase().includes(q)));
+  $("tasks").innerHTML = rows.map((x) => `<tr class="click ${x.flagged ? "flagged" : ""}" onclick="openTask(${x.id})">
+      <td>${x.id}</td>
+      <td>${x.thumb ? `<img class="thumb" src="/photos/${x.thumb}" loading="lazy">` : ""}</td>
+      <td><b>${esc(x.order)}</b></td><td>${esc(x.packer)}</td><td>${esc(x.station)}</td>
+      <td><span class="pill ${x.status}">${x.status.replace("_", " ")}</span></td>
+      <td><span class="dots">${data.checkpoints.map((c) =>
+        `<span class="dot ${dotClass(x, c.key)}" title="${esc(c.label)}"></span>`).join("")}</span></td>
+      <td>${x.photos}</td>
+      <td>${x.attempts}${x.overridden ? ' <span class="pill in_progress">override</span>' : ""}</td>
+      <td>${dateTime(x.startedAt)}</td>
+      <td>${x.endedAt ? dur(x.endedAt - x.startedAt) : "—"}</td></tr>`
+  ).join("") || `<tr><td colspan="11" class="muted">No matching tasks.</td></tr>`;
+
+  $("legend").innerHTML = data.checkpoints.map((c, i) => `<span>${i + 1}. ${esc(c.label)}</span>`).join("") +
+    `<span><i class="dot on"></i> done</span><span><i class="dot miss"></i> missing on a completed task</span><span><i class="dot"></i> not reached yet</span>`;
+}
+
+async function load() {
+  try {
+    const res = await fetch("/api/overview");
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || res.statusText);
+    data = body;
+    $("error").style.display = "none";
+    $("meta").textContent = `${data.dataDir} · updated ${new Date().toLocaleTimeString()} · refreshes every ${REFRESH_MS / 1000} s`;
+    render();
+    if (openId != null) openTask(openId, true);
+  } catch (e) {
+    $("error").textContent = `Cannot load data: ${e.message}`;
+    $("error").style.display = "block";
+  }
+}
+
+async function openTask(id, quiet) {
+  openId = id;
+  const res = await fetch(`/api/tasks/${id}`);
+  if (!res.ok) { if (!quiet) alert("Task not found"); return; }
+  const t = await res.json();
+  const cps = data.checkpoints.map((c, i) => {
+    const cls = t.checkpoints[c.key] ? "on" : t.status === "completed" ? "miss" : "";
+    return `<div class="cp ${cls}"><b>${t.checkpoints[c.key] ? "✓" : cls ? "✗" : "…"}</b>${esc(c.label)}</div>`;
+  }).join("");
+  const log = t.log.map((e) => {
+    let cls = e.kind, detail = "";
+    if (e.kind === "inspection") {
+      cls = e.verdict === "pass" || e.overridden ? "pass" : "fail";
+      detail = e.lines.map((l) => `${esc(l.sku)} ${l.seen}/${l.expected}`).join(" · ") +
+        ` · confidence ${e.confidence.toFixed(2)}` +
+        (e.unexpected.length ? ` · unexpected: ${e.unexpected.map(esc).join(", ")}` : "") +
+        (e.notes ? `<br>${esc(e.notes)}` : "");
+    }
+    if (e.kind === "alert") detail = esc(e.code);
+    const img = e.photo ? `<a href="/photos/${e.photo}" target="_blank"><img src="/photos/${e.photo}" loading="lazy"></a>` : "";
+    return `<li class="${cls}"><time>${time(e.at)}</time>${esc(e.text)}${detail ? `<div class="detail">${detail}</div>` : ""}${img}</li>`;
+  }).join("");
+  $("drawer").innerHTML = `
+    <button class="close" onclick="closeTask()" aria-label="Close">×</button>
+    <h3>Task #${t.id} · ${esc(t.order)}</h3>
+    <div class="muted">${esc(t.packer || "unknown worker")} · station ${esc(t.station)} ·
+      <span class="pill ${t.status}">${t.status.replace("_", " ")}</span> · stage ${esc(t.stage)}</div>
+    <div class="cps">${cps}</div>
+    <section><h4>Order contents</h4>
+      <table><tbody>${t.lines.map((l) => `<tr><td>${esc(l.sku)}</td><td>${esc(l.name)} <span class="muted">${esc(l.variant)}</span></td><td>× ${l.qty}</td></tr>`).join("")}</tbody></table>
+    </section>
+    <section><h4>Photos (${t.photos.length})</h4>
+      <div class="photos">${t.photos.map((p) => `<a href="/photos/${p.id}" target="_blank"><img src="/photos/${p.id}" loading="lazy"><span>${esc(p.stage.replace("_", " "))} · ${time(p.at)}</span></a>`).join("") || '<span class="muted">No photos.</span>'}</div>
+    </section>
+    <section><h4>Log</h4><ul class="log">${log}</ul></section>`;
+  document.getElementById("panel").classList.add("open");
+}
+
+function closeTask() { openId = null; document.getElementById("panel").classList.remove("open"); }
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeTask());
+$("q").addEventListener("input", () => data && render());
+$("filter").addEventListener("change", () => data && render());
+load();
+setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>

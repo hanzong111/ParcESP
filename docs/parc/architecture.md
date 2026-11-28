@@ -47,7 +47,7 @@ and records the result centrally. Three people build three parts in parallel.
 | --- | --- | --- | --- |
 | **Frontend** | `projects/parc/components/app_ui/` (device screen: scene, fonts, controller, `host/` sim adapter) and `frontend/` (Next.js web station) | Device + browser | GSP simulator; web station against the backend in mock mode |
 | **Agora** | `projects/parc/components/app_agora/` | Device | Feed it join params from the backend in mock/real mode; stub UI is fine |
-| **Backend** | `backend/` (server); on the device `app_backend/` (HTTP client), `app_session/` (glue), `main/`, `app_display/`, `app_config/`, `sdkconfig*`, `partitions.csv` | Laptop/server + device | `pytest`; `curl`; mock mode needs no Agora account; glue runs against the stubs today |
+| **Backend** | `backend/` (server); on the device `app_backend/` (HTTP client), `app_session/` (glue), `app_wifi/`, `main/`, `app_display/`, `app_config/`, `sdkconfig*`, `partitions.csv` | Laptop/server + device | `pytest`; `curl`; mock mode needs no Agora account; glue runs against the stubs today |
 
 ## Why it parallelises
 
@@ -75,3 +75,17 @@ The upstream workspace rules in [AGENTS.md](../../AGENTS.md) and
 [projects/AGENTS.md](../../projects/AGENTS.md) apply to everyone: pinned ESP-IDF
 `7b9cc1a`, target `esp32s31`, device operations only through `python mosaico.py`,
 and the Vibe Mode partition contract.
+
+## Device components
+
+```
+main ─▶ app_wifi ─▶ app_config            (Wi-Fi from Vibe Mode credentials)
+main ─▶ app_session ─▶ app_ui ─▶ esp-gsp  (screen)
+              ├─────▶ app_backend ─▶ cJSON, esp_http_client
+              ├─────▶ app_camera           (owner TBD; stub returns a test label)
+              └─────▶ app_agora            (voice; stub until the SDK is in)
+```
+
+`app_session` runs one worker task: it polls the backend every second (3 s while
+offline), turns UI actions into camera photos and backend calls, pushes every state
+change to `app_ui_show()`, and keeps the station's Agora channel joined.

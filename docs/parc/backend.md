@@ -1,8 +1,8 @@
 # Backend guide
 
 **You own:** `backend/` (Python FastAPI server), and on the device `app_backend/` (client
-for the server), `app_session/` (glue between the three parts), `main/`, `app_display/`,
-`app_config/`, `sdkconfig*`, `partitions.csv`.
+for the server), `app_session/` (glue between the parts), `app_wifi/`, `main/`,
+`app_display/`, `app_config/`, `sdkconfig*`, `partitions.csv`.
 **Your contract:** [interfaces.md § HTTP API](interfaces.md#http-api-backend) (device),
 [§ Web station API](interfaces.md#web-station-api-frontend-nextjs--camelcase) (web).
 
@@ -54,6 +54,24 @@ screens) with `PUT /api/v1/admin/products/{sku}/image`.
 | `VISION_MODE` | Labels still decode for real; inspection answers `MOCK_INSPECTION=pass\|fail` | `openai` + `OPENAI_API_KEY`, `VISION_MODEL=gpt-luna` (check the exact model ID) |
 | `VOICE_MODE` | Logs what the agent would say | `agora` + `AGORA_APP_ID`, `AGORA_CUSTOMER_ID/SECRET`, `PUBLIC_BASE_URL` |
 
+### Turn on real image recognition (OpenAI)
+
+1. `cp backend/.env.example backend/.env` (once). `.env` is git-ignored: never commit it.
+2. In `backend/.env` set:
+   ```
+   VISION_MODE=openai
+   OPENAI_API_KEY=sk-...your key...
+   VISION_MODEL=gpt-luna        # the exact model ID from your OpenAI dashboard
+   ```
+3. Check it: `cd backend && .venv/bin/python -m scripts.check_openai` (key, model, one
+   label read). Add `box.jpg --order ORD-1001` to also inspect a real photo.
+4. Restart uvicorn (`--reload` does not pick up `.env` changes).
+5. Upload a reference photo per product (`PUT /api/v1/admin/products/{sku}/image`): the
+   model compares the box against them, which makes counting much more reliable.
+
+Tuning: `MIN_INSPECTION_CONFIDENCE` (default 0.6). The model only reports counts;
+pass/fail is decided in `app/vision.py:apply_rules`.
+
 For voice tools, Agora's cloud must reach the laptop: run a tunnel, e.g.
 `cloudflared tunnel --url http://localhost:8000`, and put its HTTPS URL in `PUBLIC_BASE_URL`.
 
@@ -66,13 +84,15 @@ For voice tools, Agora's cloud must reach the laptop: run a tunnel, e.g.
    `NotImplementedError`. Use an App ID without certificate for the hackathon, or add
    Agora's AccessToken2 builder.
 3. **GPT-luna live test** of inspection prompts with real product photos.
-4. **Device side** (`app_backend`, `app_session`): still the old voice-session stubs.
-   Rewrite as a thin client: poll `/state`, post photos and actions, get join params
-   from `/voice` (needs camera capture — owner to agree with frontend).
+4. **Device side is wired** (`app_backend`, `app_session`, `app_wifi`): it polls `/state`,
+   posts photos and actions, and joins voice from `/voice`. Not yet run on a board.
+   `app_camera` is still a stub (owner to agree with frontend).
 5. In-progress parcels live in memory: restarting the backend drops them (records stay).
 6. Known firmware issue: full `idf.py build` fails the bootloader size check
    (0x6120 > 0x6000), from the template; `idf.py app` and `iris system-update` work.
-7. Device Wi-Fi from `app_config_load_wifi()`; replace the `PARC_BACKEND_BASE_URL` define.
+7. Set the laptop IP and station: `idf.py -C projects/parc menuconfig` → **ParcESP**
+   (`CONFIG_PARC_BACKEND_URL`, `CONFIG_PARC_STATION_ID`). Wi-Fi credentials come from Vibe Mode.
+8. Device JSON parsing has a host test: `projects/parc/components/app_backend/test/host/run.sh`.
 
 Demo install (anyone with the board): `python mosaico.py iris system-update --project projects/parc`
 (`recover` first only for a blank board); see

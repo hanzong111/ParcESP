@@ -35,13 +35,13 @@ Mosaico device (projects/parc/)                      Laptop / cloud
 | --- | --- | --- |
 | Frontend | `projects/parc/components/app_ui/`, `frontend/` | `python mosaico.py project sim --project projects/parc --interactive` |
 | Agora | `projects/parc/components/app_agora/` | `idf.py -C projects/parc app` |
-| Backend | `backend/`, `projects/parc/components/{app_backend,app_session,app_display,app_config}/`, `projects/parc/main/`, `sdkconfig*`, `partitions.csv` | `cd backend && .venv/bin/python -m pytest -q` and `idf.py -C projects/parc app` |
+| Backend | `backend/`, `projects/parc/components/{app_backend,app_session,app_wifi,app_display,app_config}/`, `projects/parc/main/`, `sdkconfig*`, `partitions.csv` | `cd backend && .venv/bin/python -m pytest -q` and `idf.py -C projects/parc app` |
 
 - Parts touch only through the contracts in `docs/parc/interfaces.md`: `app_ui.h`,
   `app_agora.h`, `app_backend.h` and the backend HTTP API. If you change one, update
   `interfaces.md` in the same commit and tell the user to post it to the team.
-- `app_agora.c` and `app_backend.c` are **stubs** that already satisfy their contracts, so
-  the firmware builds and the full flow runs today. Each part replaces only its own stub.
+- `app_agora.c` and `app_camera.c` are **stubs** that already satisfy their contracts, so
+  the firmware builds and the full flow runs today. `app_camera` has no owner yet.
 - Don't edit another part's directory; if you need a change there, tell the user what to
   ask that part's owner for.
 - Secrets (Agora certificate/keys, LLM keys) go in `backend/.env` only, never in git.

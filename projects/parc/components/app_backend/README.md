@@ -3,24 +3,26 @@
 **Owner:** backend. **Contract:** [`include/app_backend.h`](include/app_backend.h) and the
 HTTP API in [docs/parc/interfaces.md](../../../../docs/parc/interfaces.md#http-api-backend).
 
-The device's only door to our server in [`backend/`](../../../../backend). It turns
-"start a conversation" into join parameters for `app_agora`, and "stop" into a cleanup
-call. It does not touch the UI or audio.
+The device's only door to `backend/`: fetch station state, upload label and box photos
+(multipart JPEG), send next / repeat / abort / override, and get Agora join parameters.
+Replies are parsed into `app_backend_state_t` (`state_json.c`, cJSON). No UI, no audio.
 
-## Current state
+- **Threading:** not thread-safe; one owner (the `app_session` worker task). Every call
+  blocks (5–90 s timeouts, see the header). Never call from UI/Agora callbacks.
+- **Memory:** owns an 8 KB reply buffer; `app_backend_state_t` is ~2 KB, so callers keep
+  it in heap-owned context, not on a task stack.
+- **Errors:** 409 → `ESP_ERR_INVALID_STATE`, photo rejected → `ESP_ERR_INVALID_SIZE`,
+  network → `ESP_ERR_TIMEOUT`/`ESP_FAIL`, bad JSON → `ESP_ERR_INVALID_RESPONSE`. On error the
+  output is unchanged. Business problems come back as `ESP_OK` with `has_alert`.
+- **Dependencies:** `esp_http_client`, `espressif/cjson` (via `idf_component.yml`), `app_agora`
+  (join-params type only).
 
-`app_backend.c` is a **stub** that returns the same fake session as the server's mock
-mode, without any network I/O.
+```c
+app_backend_config_t cfg = {.base_url = "http://192.168.1.10:8000", .station_id = "st1"};
+app_backend_handle_t backend;
+ESP_ERROR_CHECK(app_backend_create(&cfg, &backend));
+app_backend_state_t *state = calloc(1, sizeof(*state));
+if (app_backend_get_state(backend, state) == ESP_OK) { /* render */ }
+```
 
-## Threading
-
-`start_session` / `stop_session` block (HTTP). Call them only from the `app_session`
-worker task — never from UI or Agora callbacks.
-
-## TODO (backend)
-
-1. Implement both calls with `esp_http_client` and a JSON parser (in ESP-IDF 6.x cJSON is
-   the managed component `espressif/cjson`; add it to `main/idf_component.yml`).
-2. Timeouts: 10 s per request; map HTTP/JSON failures to `esp_err_t` (document the mapping).
-3. Decide where `base_url` comes from (Kconfig option or NVS); it's set in `main/main.c`.
-4. Use HTTPS + an auth header before shipping (see docs/parc/backend.md).
+Host test of the JSON parsing (real backend output): `test/host/run.sh`.

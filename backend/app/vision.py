@@ -124,13 +124,22 @@ def _data_url(image_bytes: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(image_bytes).decode()
 
 
+def _image(image_bytes: bytes) -> dict:
+    # "high" detail: counting small items and reading labels needs full resolution.
+    return {"type": "image_url", "image_url": {"url": _data_url(image_bytes), "detail": "high"}}
+
+
 class OpenAIVision:
-    def __init__(self, settings: Settings) -> None:
+    """GPT-luna (or any OpenAI vision model) through Chat Completions with a strict JSON
+    schema. `http_client` is only for tests (fake transport, no network)."""
+
+    def __init__(self, settings: Settings, http_client=None) -> None:
         if not settings.openai_api_key:
-            raise RuntimeError("VISION_MODE=openai requires OPENAI_API_KEY")
+            raise RuntimeError("VISION_MODE=openai requires OPENAI_API_KEY in backend/.env")
         from openai import OpenAI  # imported lazily so mock mode needs no key
 
-        self._client = OpenAI(api_key=settings.openai_api_key, timeout=60)
+        self._client = OpenAI(api_key=settings.openai_api_key, timeout=60, max_retries=1,
+                              http_client=http_client)
         self._settings = settings
 
     def _ask(self, content: list[dict], name: str, schema: dict) -> dict:
@@ -150,7 +159,7 @@ class OpenAIVision:
             raw = self._ask([
                 {"type": "text", "text": "This is a shipping label. Return the order ID printed on it "
                  "(format ORD-<digits>), or null if you cannot read one."},
-                {"type": "image_url", "image_url": {"url": _data_url(image_bytes)}},
+                _image(image_bytes),
             ], "label", LABEL_SCHEMA)
         except Exception:  # noqa: BLE001
             log.exception("vision label fallback failed")
@@ -173,10 +182,9 @@ class OpenAIVision:
                 path = self._settings.data_dir / line.product.image_path
                 if path.is_file():
                     content.append({"type": "text", "text": f"Reference for sku {line.sku}:"})
-                    content.append({"type": "image_url",
-                                    "image_url": {"url": _data_url(path.read_bytes())}})
+                    content.append(_image(path.read_bytes()))
         content.append({"type": "text", "text": "Parcel photos:"})
-        content += [{"type": "image_url", "image_url": {"url": _data_url(p)}} for p in photos]
+        content += [_image(p) for p in photos]
         raw = self._ask(content, "inspection", INSPECTION_SCHEMA)
         return apply_rules(raw, order, self._settings.min_inspection_confidence)
 

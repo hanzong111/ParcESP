@@ -1,5 +1,5 @@
-# BACKEND part (device-side client of the backend/ server).
-idf_component_register(SRCS "app_backend.c"
+# BACKEND part: the device's HTTP client for backend/.
+idf_component_register(SRCS "app_backend.c" "state_json.c"
     INCLUDE_DIRS "include"
     REQUIRES app_agora
-    PRIV_REQUIRES log)
+    PRIV_REQUIRES esp_http_client log)

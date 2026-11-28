@@ -3,6 +3,7 @@
 #include "app_display.h"
 #include "app_session.h"
 #include "app_ui.h"
+#include "app_wifi.h"
 #include "esp_iris.h"
 #include "esp_log.h"
 #include "iris_ota_support.h"
@@ -14,9 +15,7 @@
 
 static const char *TAG = "parc";
 
-/* TODO(backend): move to Kconfig/NVS once app_backend speaks HTTP. */
-#define PARC_BACKEND_BASE_URL "http://192.168.1.10:8000"
-#define PARC_DEVICE_ID        "parc-dev-1"
+/* Backend address and station ID: `idf.py menuconfig` → ParcESP (main/Kconfig.projbuild). */
 
 /* The composition root retains owned handles, never controller internals. */
 static struct {
@@ -38,7 +37,11 @@ void app_main(void)
     const esp_err_t wifi_err = app_config_load_wifi(&wifi);
     if (wifi_err == ESP_OK) {
         ESP_LOGI(TAG, "Shared Wi-Fi configuration available");
-        /* A device networking component can consume wifi here before it is cleared. */
+        /* Connects in the background; app_session shows "offline" until it is up. */
+        const esp_err_t start_err = app_wifi_start(&wifi);
+        if (start_err != ESP_OK) {
+            ESP_LOGW(TAG, "Wi-Fi start failed (%s)", esp_err_to_name(start_err));
+        }
     } else if (wifi_err == ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGI(TAG, "Wi-Fi unconfigured; set it up in Vibe Mode");
     } else {
@@ -63,10 +66,10 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_gsp_esp_lcd_start(&config, &display, &application.ui));
     ESP_ERROR_CHECK(iris_screen_mirror_attach(application.ui));
 
-    /* Glue: backend client + Agora + worker task, then the UI feeding it. */
+    /* Glue: backend client + camera + Agora + worker task, then the UI feeding it. */
     const app_session_config_t session_config = {
-        .backend_base_url = PARC_BACKEND_BASE_URL,
-        .device_id = PARC_DEVICE_ID,
+        .backend_base_url = CONFIG_PARC_BACKEND_URL,
+        .station_id = CONFIG_PARC_STATION_ID,
     };
     ESP_ERROR_CHECK(app_session_create(&session_config, &application.session));
     const app_ui_callbacks_t ui_callbacks = app_session_ui_callbacks(application.session);

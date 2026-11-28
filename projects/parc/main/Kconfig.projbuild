@@ -1,0 +1,16 @@
+menu "ParcESP"
+
+    config PARC_BACKEND_URL
+        string "Backend base URL"
+        default "http://192.168.1.10:8000"
+        help
+            Address of backend/ on the laptop, reachable from the device's Wi-Fi.
+            Use the laptop's LAN IP, not localhost.
+
+    config PARC_STATION_ID
+        string "Station ID"
+        default "st1"
+        help
+            This packing station's ID ([A-Za-z0-9_-], up to 32 characters).
+
+endmenu

@@ -152,6 +152,17 @@ esp_gsp_err_t app_ui_set_status(app_ui_handle_t handle, app_ui_status_t status)
     return ESP_GSP_OK;
 }
 
+esp_gsp_err_t app_ui_show(app_ui_handle_t handle, const app_ui_view_t *view)
+{
+    if (!handle || !view) {
+        return ESP_GSP_ERR_INVALID_ARG;
+    }
+    /* TODO(frontend): draw the packing screen for view->stage using generated
+     * gsp_<scene>_<element>_set_*() setters only (thread-safe, strings copied).
+     * See docs/parc/interfaces.md#app_ui-frontend for what each stage shows. */
+    return ESP_GSP_OK;
+}
+
 esp_gsp_err_t app_ui_set_message(app_ui_handle_t handle, const char *utf8)
 {
     if (!handle) {

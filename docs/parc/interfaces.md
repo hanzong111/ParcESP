@@ -10,12 +10,26 @@ Header: [`projects/parc/components/app_ui/include/app_ui.h`](../../projects/parc
 
 | Direction | API | Thread rule |
 | --- | --- | --- |
-| UI → app_session | `on_action(APP_UI_ACTION_TALK_START / _STOP, ctx)` | Runs on the GSP render task; must not block |
-| app_session → UI | `app_ui_set_status(handle, app_ui_status_t)` | Any task |
-| app_session → UI | `app_ui_set_message(handle, utf8 or NULL)` | Any task; string copied |
+| UI → app_session | `on_action(SCAN_LABEL / NEXT / REPEAT / INSPECT / ABORT, ctx)` | GSP render task; must not block |
+| UI → app_session | `on_override(pin, ctx)` (digits) | GSP render task; must not block |
+| app_session → UI | `app_ui_show(handle, &view)` on every state change | Any task; strings copied |
 
-Statuses: `IDLE`, `CONNECTING`, `LISTENING`, `SPEAKING`, `ERROR`. The frontend must
-design a screen state for each.
+`app_ui_view_t` is everything the packing screen shows, per stage:
+
+| `view.stage` | Show |
+| --- | --- |
+| `SCAN_LABEL` | "Scan a shipping label" button; `last_order_id` result after a parcel |
+| `PACKING` | Current pick: `item_name`, `item_variant`, `item_qty`, product picture for `item_sku`, progress `item_index`/`item_total`; Next / Repeat; Inspect when `packing_done` |
+| `INSPECTION` | Failed inspection: `units_verified`/`units_required`, `inspection_problem`; Inspect again; supervisor PIN |
+| `FINAL_SCAN` | "Seal the box and scan the label" button |
+| `OFFLINE` | Backend unreachable |
+
+Always: `alert_code`/`alert_message` banner when non-empty (cancelled, duplicate, mismatch,
+inspection_failed, wrong_pin, device), `busy` spinner, `voice` indicator, `order_id`.
+
+Legacy `TALK_START`/`TALK_STOP` and `app_ui_set_status`/`set_message` remain for the
+template; `app_session` maps `TALK_START` to "the obvious next action" so the template's
+single button can walk the whole flow.
 
 ## app_agora (agora)
 
@@ -23,26 +37,38 @@ Header: [`projects/parc/components/app_agora/include/app_agora.h`](../../project
 
 | Direction | API | Notes |
 | --- | --- | --- |
-| app_session → Agora | `app_agora_create(callbacks, &h)` | Once, after Wi-Fi is up |
-| app_session → Agora | `app_agora_join(h, &params)` | Non-blocking; result via `on_state` |
+| app_session → Agora | `app_agora_create(callbacks, &h)` | Once at boot |
+| app_session → Agora | `app_agora_join(h, &params)` | Params from `GET /stations/{id}/voice`; one long-lived channel per station; non-blocking |
 | app_session → Agora | `app_agora_leave(h)`, `app_agora_set_mic_muted(h, bool)` | Non-blocking |
-| Agora → app_session | `on_state(IDLE/JOINING/JOINED/FAILED, reason, ctx)` | Agora task; must not block |
-| Agora → app_session | `on_remote_speaking(bool, ctx)` | Drives `SPEAKING` |
+| Agora → app_session | `on_state(IDLE/JOINING/JOINED/FAILED, reason, ctx)` | Agora task; must not block. On `FAILED` the session leaves and retries every 10 s |
+| Agora → app_session | `on_remote_speaking(bool, ctx)` | Optional |
 
 `app_agora_join_params_t`: `app_id` (< 64 B), `channel` (< 64 B), `token` (< 512 B), `uid` (u32).
 
-## app_backend (backend, device side) — OUTDATED, being rewritten
+## app_backend (backend, device side)
 
-> Still the old voice-session API. It will become a thin client for the HTTP API below
-> (poll state, post photos/actions). Until then, the HTTP API is the source of truth.
+Header: [`projects/parc/components/app_backend/include/app_backend.h`](../../projects/parc/components/app_backend/include/app_backend.h).
+A thin client for the HTTP API below; one owner task; every call blocks.
 
-Header: [`projects/parc/components/app_backend/include/app_backend.h`](../../projects/parc/components/app_backend/include/app_backend.h)
+| API | HTTP | Timeout |
+| --- | --- | --- |
+| `app_backend_get_state(h, &state)` | `GET /stations/{id}/state` | 5 s |
+| `app_backend_post_label(h, &photo, &state)` | `POST .../label` | 30 s |
+| `app_backend_post_inspection(h, photos, n, &state)` | `POST .../inspect` (1–3) | 90 s |
+| `app_backend_post_action(h, NEXT/REPEAT/ABORT, &state)` | `POST .../next` etc. | 5 s |
+| `app_backend_post_override(h, pin, &state)` | `POST .../override` | 5 s |
+| `app_backend_get_voice(h, &join)` | `GET .../voice` | 20 s |
 
-| API | Notes |
-| --- | --- |
-| `app_backend_create(&config, &h)` | `base_url`, `device_id`; no I/O |
-| `app_backend_start_session(h, &session)` | **Blocking** HTTP, ≤ 10 s; worker task only |
-| `app_backend_stop_session(h, session_id)` | **Blocking** HTTP |
+Errors: `ESP_ERR_INVALID_STATE` = 409 (wrong stage / busy), `ESP_ERR_INVALID_SIZE` = photo
+rejected, `ESP_ERR_TIMEOUT`/`ESP_FAIL` = network, `ESP_ERR_INVALID_RESPONSE` = bad JSON.
+Business problems are `ESP_OK` with `state.has_alert`.
+
+## app_camera (owner to be decided)
+
+Header: [`projects/parc/components/app_camera/include/app_camera.h`](../../projects/parc/components/app_camera/include/app_camera.h).
+`app_camera_capture(h, LABEL | PARCEL, &photo)` → JPEG (~1280 px, ≤ 1 MB), then
+`app_camera_release()`. **Stub today:** every photo is a built-in picture of the
+`ORD-1001` label, so the whole flow runs against the backend without a camera.
 
 ## HTTP API (backend)
 
