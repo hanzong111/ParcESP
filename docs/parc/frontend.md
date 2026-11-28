@@ -49,6 +49,29 @@ Design: navy `#151F28`, mint `#65D4B3`, green `#4CDB89`, red `#FF7188`, amber `#
 DejaVu Sans. Product tiles show initials on a colour per SKU; drawing `image_url`
 pictures on the device is a later step.
 
+## Buzz, the mascot (decoration only)
+
+Buzz, the robotic bee, is drawn from rounded rectangles and glyphs in
+`ui/build_scene.py` (`buzz()`), about 13 KB of the bundle with no bitmaps and no extra
+fonts. `src/buzz.c` sets the expression; `sv_buzz_pick()` in `src/station_view.c` maps
+screens to moods. Floating, wing flaps and the scan line are GSP property animations
+(paused while hidden); only blinking is timed in C.
+
+| Screen | Buzz |
+| --- | --- |
+| Connecting | sleepy (– –, "z") |
+| Scan shipping label | idle (^ ^, smile, blinks) |
+| Reading label | scanning ([ ||| ] with a moving scan line) |
+| Analysing / checking | thinking (• •, "…" bubble, amber pods) |
+| All items packed / Ready to seal | happy (^ ^, sparkles, green pods) |
+| Cancelled / duplicate | worried (● ●, "o", amber pods) |
+| Unknown / unreadable / mismatch / vision error | error (● ●, frown, red "!!", red pods) |
+| Order complete | small Buzz celebrating (> <) in the banner |
+| Voice speaking (on idle) | ● ● with sound waves |
+
+Order, packing, QA and PIN screens have no Buzz, so product details, quantities and
+buttons keep their full space.
+
 ## Rules
 
 - Don't include Agora, backend or session headers in `app_ui`.

@@ -566,8 +566,8 @@ static esp_gsp_err_t render_done(esp_gsp_handle_t ui, const sm_t *m)
     if (st->last_overridden) {
         snprintf(buf, sizeof(buf), "%s · passed by supervisor", st->last_order_id);
     } else {
-        snprintf(buf, sizeof(buf), "%s · recorded · %u units verified", st->last_order_id,
-                 units);
+        /* Short enough to fit beside the mini Buzz; "Order complete" says it's recorded. */
+        snprintf(buf, sizeof(buf), "%s · %u units verified", st->last_order_id, units);
     }
     CHECK(gsp_parc_dn_sub_set_text(ui, buf));
     for (unsigned i = 0; i < SHOWN_ROWS; ++i) {
@@ -661,6 +661,46 @@ esp_gsp_err_t sv_render(esp_gsp_handle_t ui, const sm_t *m)
         CHECK(page_visible[i](ui, i == page));
     }
     return err;
+}
+
+void sv_buzz_pick(const sm_t *m, buzz_instance_t *instance, buzz_mood_t *mood)
+{
+    const app_ui_alert_t alert = m->st.alert;
+    const bool warning = alert == APP_UI_ALERT_CANCELLED || alert == APP_UI_ALERT_DUPLICATE ||
+                         alert == APP_UI_ALERT_OTHER;
+    *instance = BUZZ_BIG;
+    switch (sm_screen(m)) {
+    case SCR_CONNECTING:
+        *mood = BUZZ_SLEEPY;
+        break;
+    case SCR_WORKING:
+        *mood = m->pending_req == APP_UI_REQ_CAPTURE_LABEL ? BUZZ_SCANNING : BUZZ_THINKING;
+        break;
+    case SCR_IDLE:
+        *mood = BUZZ_IDLE;
+        break;
+    case SCR_ANALYSING:
+        *mood = BUZZ_THINKING;
+        break;
+    case SCR_PACKED:
+    case SCR_READY_SEAL:
+        *mood = BUZZ_HAPPY;
+        break;
+    case SCR_LABEL_ALERT:
+    case SCR_SEAL_ALERT:
+        *mood = warning ? BUZZ_WORRIED : BUZZ_ERROR;
+        break;
+    case SCR_VISION_ERROR:
+        *mood = BUZZ_ERROR;
+        break;
+    case SCR_DONE:
+        *instance = BUZZ_MINI;
+        *mood = m->st.last_overridden ? BUZZ_HAPPY : BUZZ_CELEBRATE;
+        break;
+    default:
+        *mood = BUZZ_OFF; /* order, packing, QA and PIN pages keep their full width */
+        break;
+    }
 }
 
 esp_gsp_err_t sv_render_voice(esp_gsp_handle_t ui, app_ui_status_t status)
