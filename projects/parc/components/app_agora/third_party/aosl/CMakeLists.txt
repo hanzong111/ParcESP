@@ -34,4 +34,8 @@ set_property(SOURCE "${AOSL_DIR}/platform/src/esp32-s3/aosl_hal_thread.c"
     APPEND PROPERTY COMPILE_OPTIONS
     "-include" "${COMPONENT_PATH}/s31_port/aosl_task_stack_redirect.h")
 target_compile_options(${COMPONENT_LIB} PRIVATE ${AOSL_ADD_OPTIONS})
+# Upstream truncates thread names on purpose (snprintf into a 16-byte buffer,
+# kernel/thread.c). GCC flags that as possible truncation and IDF builds with
+# warnings as errors; keep it a visible warning for AOSL only, sources unchanged.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error=format-truncation)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE ${AOSL_ADD_DEFINITIONS})
