@@ -33,7 +33,8 @@ class Settings(BaseSettings):
     agora_llm_model: str = "gpt-4.1-mini"  # Agora-managed model
     agora_asr_vendor: str = "ares"         # speech-to-text: ares (Agora) | deepgram (managed)
     agora_tts_model: str = "speech-2.6-turbo"   # managed MiniMax TTS (speech-02-* is not managed)
-    agora_tts_voice: str = "English_captivating_female1"
+    agora_tts_voice: str = "Korean_AirheadedGirl"     # Buzz preset (app_agora/README.md)
+    agora_asr_languages: str = "en-US,zh-CN,ms-MY"    # ares: English, Mandarin, Malay
     # Public HTTPS URL of this backend (cloudflared/ngrok) so the agent's tools can reach us.
     public_base_url: str = ""
 

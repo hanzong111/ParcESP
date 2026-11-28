@@ -272,8 +272,8 @@ class Station:
         self.item_index = 0
         self.last_result = None
         self._changed()
-        self._say(f"Order {order.id}, {len(order.lines)} items. " + item_sentence(order, 0)
-                  + " Say next when it is in the box.")
+        self._say(f"Scanned order {order.id}, {len(order.lines)} items. "
+                  + item_sentence(order, 0) + " Say next when it is in the box.")
 
     def _final_check(self, image: bytes) -> None:
         self._save_photo(image, "final_label")
@@ -297,8 +297,8 @@ class Station:
                             "overridden": self.overridden, "at": time.time()}
         self._reset()
         self._changed()
-        self._say(f"Parcel {self.last_result['order_id']} verified and recorded. Well done. "
-                  "Hold the next shipping label to the camera and say next.")
+        self._say(f"Buzz-tastic! Everything looks good, parcel {self.last_result['order_id']} is "
+                  "ready to deliver. Hold the next shipping label to the camera and say next.")
 
     # ---------- stage 2: guided packing ----------
     def next_item(self, speak: bool = True) -> str:
@@ -391,7 +391,7 @@ class Station:
                 self.stage = Stage.FINAL_SCAN
                 self._db.set_session_stage(session_id, Stage.FINAL_SCAN.value)
                 self._changed()
-                self._say("Everything looks good. Seal the box, then hold its shipping label "
+                self._say("Products look good! Seal the box, then show the whole shipping label "
                           "to the camera and say next.")
             else:
                 self._db.set_session_stage(session_id, Stage.INSPECTION.value)
